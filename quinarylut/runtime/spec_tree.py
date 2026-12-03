@@ -26,8 +26,8 @@ class PromptLookupDrafter:
         self.min_ngram = int(min_ngram)
         self.max_ngram = int(max_ngram)
         self.tokens: list[int] = []
-        # Map n-gram tuple -> most recent ending index in `self.tokens` (recency bias excels in code editing!)
-        self._index: dict[tuple[int, ...], int] = {}
+        # Map n-gram tuple -> (prev_pos, last_pos) so querying current suffix at L-1 finds prev_pos!
+        self._index: dict[tuple[int, ...], tuple[int, int]] = {}
 
     def extend(self, new_tokens: list[int]) -> None:
         """Incrementally index newly observed prompt or generated tokens."""
@@ -38,7 +38,11 @@ class PromptLookupDrafter:
             for n in range(self.min_ngram, self.max_ngram + 1):
                 if pos + 1 >= n:
                     key = tuple(self.tokens[pos + 1 - n : pos + 1])
-                    self._index[key] = pos
+                    prev = self._index.get(key)
+                    if prev is None:
+                        self._index[key] = (-1, pos)
+                    else:
+                        self._index[key] = (prev[1], pos)
 
     def draft(self, k: int = 8) -> list[int]:
         """Draft up to `k` continuation tokens from the longest matching recent suffix."""
@@ -47,9 +51,12 @@ class PromptLookupDrafter:
             return []
         for n in range(min(self.max_ngram, L), self.min_ngram - 1, -1):
             key = tuple(self.tokens[L - n : L])
-            match_end = self._index.get(key)
-            # Ensure we match an EARLIER occurrence (not the very end of the stream itself!)
-            if match_end is not None and match_end < L - 1:
+            pair = self._index.get(key)
+            if pair is None:
+                continue
+            prev_pos, last_pos = pair
+            match_end = prev_pos if last_pos == L - 1 else last_pos
+            if match_end >= 0 and match_end < L - 1:
                 c_start = match_end + 1
                 c_end = min(L, c_start + k)
                 if c_end > c_start:

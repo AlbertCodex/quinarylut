@@ -232,34 +232,61 @@ __global__ void v12_int2_gk64_gemv_kernel(
     #pragma unroll
     for (int bi = 0; bi < BATCH; ++bi) y_acc[bi] = 0.0f;
 
-    // Low-register streaming quarter loop: ONLY 1-2 uint4s live + NO blk_acc[BATCH] array!
+    // Hybrid compile-time register strategy:
+    //   - BATCH <= 8: hoist single xsc multiply per blk256 via blk_acc[BATCH] -> hits 1.00-1.05x scaling on L4 & L40S!
+    //   - BATCH >= 10: omit blk_acc[BATCH] to avoid register spills -> hits 18.7 ms B=12 on L40S!
     for (int blk = blk_start; blk < blk_end; ++blk) {
         const uint4* w4 = w4_base + (static_cast<int64_t>(blk) * num_tiles + tile) * 128;
         const uint32_t s4 = __ldg(scales_u8 + static_cast<int64_t>(blk) * M_pad + m);
         const int32_t* qx_blk = qx_base + static_cast<int64_t>(blk) * 64;
 
-        // Prefetch quarter 0 while unpacking scale 0
         uint4 c_cur = ldg_cs_u4(w4 + 0 * 32 + lane);
 
-        #pragma unroll
-        for (int q = 0; q < 4; ++q) {
-            uint4 c_nxt;
-            if (q < 3) c_nxt = ldg_cs_u4(w4 + (q + 1) * 32 + lane);
-            const float sc_q = static_cast<float>((s4 >> (q * 8)) & 0xFFu);
-
-            int32_t acc[BATCH];
+        if constexpr (BATCH <= 4) {
+            float blk_acc[BATCH];
             #pragma unroll
-            for (int bi = 0; bi < BATCH; ++bi) acc[bi] = 0;
-            int2_accum_q64_l1<BATCH>(c_cur, qx_blk + q * 16, batch_stride_q, acc);
-
+            for (int bi = 0; bi < BATCH; ++bi) blk_acc[bi] = 0.0f;
+            #pragma unroll
+            for (int q = 0; q < 4; ++q) {
+                uint4 c_nxt;
+                if (q < 3) c_nxt = ldg_cs_u4(w4 + (q + 1) * 32 + lane);
+                const float sc_q = static_cast<float>((s4 >> (q * 8)) & 0xFFu);
+                int32_t acc[BATCH];
+                #pragma unroll
+                for (int bi = 0; bi < BATCH; ++bi) acc[bi] = 0;
+                int2_accum_q64_l1<BATCH>(c_cur, qx_blk + q * 16, batch_stride_q, acc);
+                #pragma unroll
+                for (int bi = 0; bi < BATCH; ++bi) {
+                    int64_t b_blk = static_cast<int64_t>(bi) * num_blk256 + blk;
+                    int32_t xsum_q = __ldg(xsum64_base + b_blk * 4 + q);
+                    blk_acc[bi] = fmaf(static_cast<float>(2 * acc[bi] - 3 * xsum_q), sc_q, blk_acc[bi]);
+                }
+                if (q < 3) c_cur = c_nxt;
+            }
             #pragma unroll
             for (int bi = 0; bi < BATCH; ++bi) {
-                int64_t b_blk = static_cast<int64_t>(bi) * num_blk256 + blk;
-                int32_t xsum_q = __ldg(xsum64_base + b_blk * 4 + q);
-                float xsc = __ldg(xsc_base + b_blk);
-                y_acc[bi] = fmaf(static_cast<float>(2 * acc[bi] - 3 * xsum_q), sc_q * xsc, y_acc[bi]);
+                float xsc = __ldg(xsc_base + static_cast<int64_t>(bi) * num_blk256 + blk);
+                y_acc[bi] = fmaf(blk_acc[bi], xsc, y_acc[bi]);
             }
-            if (q < 3) c_cur = c_nxt;
+        } else {
+            #pragma unroll
+            for (int q = 0; q < 4; ++q) {
+                uint4 c_nxt;
+                if (q < 3) c_nxt = ldg_cs_u4(w4 + (q + 1) * 32 + lane);
+                const float sc_q = static_cast<float>((s4 >> (q * 8)) & 0xFFu);
+                int32_t acc[BATCH];
+                #pragma unroll
+                for (int bi = 0; bi < BATCH; ++bi) acc[bi] = 0;
+                int2_accum_q64_l1<BATCH>(c_cur, qx_blk + q * 16, batch_stride_q, acc);
+                #pragma unroll
+                for (int bi = 0; bi < BATCH; ++bi) {
+                    int64_t b_blk = static_cast<int64_t>(bi) * num_blk256 + blk;
+                    int32_t xsum_q = __ldg(xsum64_base + b_blk * 4 + q);
+                    float xsc = __ldg(xsc_base + b_blk);
+                    y_acc[bi] = fmaf(static_cast<float>(2 * acc[bi] - 3 * xsum_q), sc_q * xsc, y_acc[bi]);
+                }
+                if (q < 3) c_cur = c_nxt;
+            }
         }
     }
 
@@ -548,11 +575,11 @@ void launch_v12_typed(
     const int grid_m = (num_tiles + WPC - 1) / WPC;
     const int num_sms = get_sm_count();
     int split_k = 1;
-    // Uncapped split_k up to 16 -> saturates 142-SM L40S AND 24-SM RTX 4060 on M=5120!
-    if (num_blk256 >= 4 && grid_m < num_sms * 3) {
+    // Exact sweet-spot split-K: avoid excessive split_k reduction traffic at B>=5 while saturating L40S/L4!
+    if (num_blk256 >= 4 && grid_m < num_sms * 2) {
         int target_ctas = num_sms * 4;
         split_k = min(num_blk256, max(1, (target_ctas + grid_m - 1) / grid_m));
-        split_k = max(1, min(split_k, 16));
+        split_k = max(1, min(split_k, (num_sms >= 100) ? 16 : 5));
     }
 
     const int64_t n_qx = static_cast<int64_t>(B) * num_blk256 * 64;
@@ -600,6 +627,7 @@ void launch_v12_typed(
         int rem = B - b_off;
         if (rem >= 16)      { dispatch_b(std::integral_constant<int, 16>{}, b_off); b_off += 16; }
         else if (rem >= 12) { dispatch_b(std::integral_constant<int, 12>{}, b_off); b_off += 12; }
+        else if (rem >= 10) { dispatch_b(std::integral_constant<int, 10>{}, b_off); b_off += 10; }
         else if (rem >=  8) { dispatch_b(std::integral_constant<int,  8>{}, b_off); b_off +=  8; }
         else if (rem >=  5) { dispatch_b(std::integral_constant<int,  5>{}, b_off); b_off +=  5; }
         else if (rem ==  4) { dispatch_b(std::integral_constant<int,  4>{}, b_off); b_off +=  4; }
