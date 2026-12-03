@@ -32,19 +32,12 @@ OUT_DIR = f"{VOL_PATH}/qwen38_27b_v11"
 CALIB_CACHE = f"{VOL_PATH}/calib_qwen38_coding_96x512.pt"
 
 
-@app.function(
-    image=cuda_image,
-    gpu="L4",
-    cpu=2.0,
-    memory=16384,
-    timeout=3600,
-    volumes={VOL_PATH: VOLUME},
-)
-def run_quantize_27b_v11(
+def _quantize_27b_v11_body(
     start_layer: int = 0,
     max_layers: int = 64,
     cd_rounds_int2: int = 2,
     cd_sweeps_per_round: int = 2,
+    gpu_tag: str = "L4",
 ) -> dict[str, Any]:
     import torch
     import torch.nn as nn
@@ -395,13 +388,48 @@ def run_quantize_27b_v11(
             VOLUME.commit()
 
     dt = time.perf_counter() - t0
-    sp = _record_spend(f"quantize_qwen38_27b_v11_L{start_layer}_{end_layer - 1}", "L4", dt)
-    print(f"[DONE v11] L{start_layer:02d}..L{end_layer - 1:02d} in {dt:.1f}s | est=${sp['est_usd']:.4f}", flush=True)
-    return {"start_layer": start_layer, "end_layer": end_layer, "seconds": round(dt, 1), "spend": sp}
+    sp = _record_spend(f"quantize_qwen38_27b_v11_{gpu_tag.lower()}_L{start_layer}_{end_layer - 1}", gpu_tag, dt)
+    print(f"[DONE v11 {gpu_tag}] L{start_layer:02d}..L{end_layer - 1:02d} in {dt:.1f}s | est=${sp['est_usd']:.4f}", flush=True)
+    return {"start_layer": start_layer, "end_layer": end_layer, "gpu": gpu_tag, "seconds": round(dt, 1), "spend": sp}
+
+
+@app.function(
+    image=cuda_image,
+    gpu="L4",
+    cpu=2.0,
+    memory=16384,
+    timeout=3600,
+    volumes={VOL_PATH: VOLUME},
+)
+def run_quantize_27b_v11(
+    start_layer: int = 0,
+    max_layers: int = 64,
+    cd_rounds_int2: int = 2,
+    cd_sweeps_per_round: int = 2,
+) -> dict[str, Any]:
+    return _quantize_27b_v11_body(start_layer, max_layers, cd_rounds_int2, cd_sweeps_per_round, gpu_tag="L4")
+
+
+@app.function(
+    image=cuda_image,
+    gpu="L40S",
+    cpu=2.0,
+    memory=16384,
+    timeout=3600,
+    volumes={VOL_PATH: VOLUME},
+)
+def run_quantize_27b_v11_l40s(
+    start_layer: int = 0,
+    max_layers: int = 64,
+    cd_rounds_int2: int = 2,
+    cd_sweeps_per_round: int = 2,
+) -> dict[str, Any]:
+    return _quantize_27b_v11_body(start_layer, max_layers, cd_rounds_int2, cd_sweeps_per_round, gpu_tag="L40S")
 
 
 @app.local_entrypoint()
-def main(start_layer: int = 0, max_layers: int = 64) -> None:
-    res = run_quantize_27b_v11.remote(start_layer=start_layer, max_layers=max_layers)
-    print(f"\n=== QWEN3.8-27B v11 PTQ COMPLETE (L{res['start_layer']:02d}..L{res['end_layer'] - 1:02d}) ===")
+def main(start_layer: int = 0, max_layers: int = 64, gpu: str = "L4") -> None:
+    fn = run_quantize_27b_v11_l40s if gpu.upper() == "L40S" else run_quantize_27b_v11
+    res = fn.remote(start_layer=start_layer, max_layers=max_layers)
+    print(f"\n=== QWEN3.8-27B v11 PTQ COMPLETE [{res['gpu']}] (L{res['start_layer']:02d}..L{res['end_layer'] - 1:02d}) ===")
     print(f"  Time: {res['seconds']}s | Est cost: ${res['spend']['est_usd']:.4f}")
