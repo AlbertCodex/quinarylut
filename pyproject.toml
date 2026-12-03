@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "quinarylut"
+version = "0.1.0"
+description = "Zero-Huffman 2.23-BPW CUDA quantization (SymINT2_gk64 + PackedINT3), 256K ShadowKV, and lossless B=1..12 MTP/SpecTree inference for Qwen3.8-27B on 8 GB GPUs"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.5.0",
+    "numpy>=1.26.0",
+    "safetensors>=0.4.5",
+]
+
+[tool.setuptools.packages.find]
+include = ["quinarylut*"]
