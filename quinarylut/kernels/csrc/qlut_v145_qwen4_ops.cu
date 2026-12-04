@@ -1103,10 +1103,8 @@ __global__ void v145_gqa8_q4_splitkv_part_kernel(
     const uint32_t* v_head = v_q4 + static_cast<int64_t>(kv_h) * max_seq * 32;
     const __half* vsc_head = v_sc + static_cast<int64_t>(kv_h) * max_seq;
 
-    __shared__ uint32_t s_k[8][32];
-    __shared__ uint32_t s_v[8][32];
-    __shared__ float s_ksc[8];
-    __shared__ float s_vsc[8];
+    __shared__ uint32_t s_k[16][32];
+    __shared__ float s_ksc[16];
 
     float m_val = -1e30f;
     float l_val = 0.0f;
@@ -1114,19 +1112,20 @@ __global__ void v145_gqa8_q4_splitkv_part_kernel(
     // Keep 16-entry Lloyd-Max LUT in warp registers -> zero constant-cache serialization via __shfl_sync!
     const float lut_reg = kLL4Val145[lane & 15];
 
-    for (int sb = s_start; sb < s_end; sb += 8) {
-        const int s_ld = sb + warp_id;
-        if (s_ld < s_end) {
-            s_k[warp_id][lane] = __ldg(k_head + static_cast<int64_t>(s_ld) * 32 + lane);
-            s_v[warp_id][lane] = __ldg(v_head + static_cast<int64_t>(s_ld) * 32 + lane);
-            if (lane == 0) {
-                s_ksc[warp_id] = __half2float(__ldg(ksc_head + s_ld));
-                s_vsc[warp_id] = __half2float(__ldg(vsc_head + s_ld));
-            }
+    for (int sb = s_start; sb < s_end; sb += 16) {
+        const int s_ld0 = sb + warp_id;
+        if (s_ld0 < s_end) {
+            s_k[warp_id][lane] = __ldg(k_head + static_cast<int64_t>(s_ld0) * 32 + lane);
+            if (lane == 0) s_ksc[warp_id] = __half2float(__ldg(ksc_head + s_ld0));
+        }
+        const int s_ld1 = sb + warp_id + 8;
+        if (s_ld1 < s_end) {
+            s_k[warp_id + 8][lane] = __ldg(k_head + static_cast<int64_t>(s_ld1) * 32 + lane);
+            if (lane == 0) s_ksc[warp_id + 8] = __half2float(__ldg(ksc_head + s_ld1));
         }
         __syncthreads();
 
-        const int n_valid = min(8, s_end - sb);
+        const int n_valid = min(16, s_end - sb);
         for (int ts = 0; ts < n_valid; ++ts) {
             const uint32_t kw = s_k[ts][lane];
             float dot = 0.0f;
@@ -1138,18 +1137,30 @@ __global__ void v145_gqa8_q4_splitkv_part_kernel(
             #pragma unroll
             for (int mask = 16; mask >= 1; mask >>= 1) dot += __shfl_xor_sync(0xffffffffu, dot, mask);
             const float score = dot * s_ksc[ts] * sm_scale;
-            const float m_new = fmaxf(m_val, score);
-            const float alpha = (l_val > 0.0f) ? expf(m_val - m_new) : 0.0f;
-            const float beta = expf(score - m_new);
-            l_val = l_val * alpha + beta;
-            m_val = m_new;
-
-            const uint32_t vw = s_v[ts][lane];
-            const float bv = beta * s_vsc[ts];
-            #pragma unroll
-            for (int i = 0; i < 8; ++i) {
-                float vv = __shfl_sync(0xffffffffu, lut_reg, (vw >> (i * 4)) & 0xFu);
-                o[i] = fmaf(bv, vv, o[i] * alpha);
+            // score & m_val are warp-uniform -> zero warp divergence; exact V-skip when exp(score-m_val) < 1.5e-8!
+            if (score > m_val) {
+                const float alpha = (l_val > 0.0f) ? expf(m_val - score) : 0.0f;
+                l_val = l_val * alpha + 1.0f;
+                m_val = score;
+                const int s_idx = sb + ts;
+                const uint32_t vw = __ldg(v_head + static_cast<int64_t>(s_idx) * 32 + lane);
+                const float bv = __half2float(__ldg(vsc_head + s_idx));
+                #pragma unroll
+                for (int i = 0; i < 8; ++i) {
+                    float vv = __shfl_sync(0xffffffffu, lut_reg, (vw >> (i * 4)) & 0xFu);
+                    o[i] = fmaf(bv, vv, o[i] * alpha);
+                }
+            } else if (score > m_val - 18.0f) {
+                const float beta = expf(score - m_val);
+                l_val += beta;
+                const int s_idx = sb + ts;
+                const uint32_t vw = __ldg(v_head + static_cast<int64_t>(s_idx) * 32 + lane);
+                const float bv = beta * __half2float(__ldg(vsc_head + s_idx));
+                #pragma unroll
+                for (int i = 0; i < 8; ++i) {
+                    float vv = __shfl_sync(0xffffffffu, lut_reg, (vw >> (i * 4)) & 0xFu);
+                    o[i] = fmaf(bv, vv, o[i]);
+                }
             }
         }
         __syncthreads();
@@ -1329,7 +1340,7 @@ torch::Tensor v145_gqa_q4_decode_splitkv(
     const int num_q = static_cast<int>(q_in.size(1));
     const int num_kv = static_cast<int>(k_q4.size(0));
     const int max_seq = static_cast<int>(k_q4.size(1));
-    const int sp = std::max<int>(1, std::min<int>(32, static_cast<int>(n_splits)));
+    const int sp = std::max<int>(1, std::min<int>(128, static_cast<int>(n_splits)));
 
     g_sc.ensure_kv_split(q_in.device(), T, num_q, sp);
     auto out = torch::empty({T, num_q * 256}, q_in.options());

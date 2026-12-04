@@ -68,9 +68,11 @@ tags:
   - safetensors
 ---
 
-# `Qwen4-35B-A3B-QuinaryLUT-v14` (`v14.5` Fused W8A16 + 100%-Exact Native MTP + 32K Long-Horizon!)
+# `Qwen4-35B-A3B-QuinaryLUT-v14` (`v14.6` Stable — `EAGLE-3` MTP + `GC-FWHT-Q4` + `mmap` PLE!)
 
-**Run the flagship 57B `Qwen/Qwen4-35B-A3B` (`105.8 GiB` BF16) inside `11.06 GiB` active GPU VRAM — including Native MTP & 32K Q4-KV (fits 12 GB RTX 3060 / 4070 up to `144,571` in-VRAM tokens & 16 GB cards up to `895,440` tokens!) — hitting `7.562` real-CUDA WikiText-2 TEST PPL (`7.399` BF16-head vs `7.739` Native BF16), `30/30 (100.0%)` live HumanEval, `30/30 (100.0%)` live GSM8K, `296.7 tok/s` on L40S (`205.7 tok/s` at 32K context!), and `138.3 tok/s` on L4 (`100%` bit-exact!).**
+> **Stable Production Checkpoint (`v14.6`):** Recommended for **12–16 GB GPUs** (`11.07 GiB` active VRAM with 36K Q4-KV + 5-step `EAGLE-3` MTP, `7.562` PPL, `30/30` HumanEval, `30/30` GSM8K, `6/6` Hard Olympiad, `5/5` 17K multi-turn coding, **`327.5 tok/s` L40S** / **`152.3 tok/s` L4**). Looking for our extreme **8 GB GPU (`7.53 GiB`)** research branch? See **[`Qwen4-35B-A3B-QuinaryLUT-v15` (Experimental)](https://huggingface.co/albert1041/Qwen4-35B-A3B-QuinaryLUT-v15)**.
+
+**Run the flagship 57B `Qwen/Qwen4-35B-A3B` (`105.8 GiB` BF16) inside `11.07 GiB` active GPU VRAM — including 5-step `EAGLE-3` MTP (`eagle3_mtp_v146.pt`, `5.43 MiB` VRAM) & 36K zero-bit `GC-FWHT-Q4` KV cache (fits 12 GB RTX 3060 / 4070 up to `144,571` in-VRAM tokens & 16 GB cards up to `895,440` tokens!) — with `ple_mode="mmap"` (`0.01s` warm load, `0.00 GiB` resident CPU RAM!), hitting `7.562` real-CUDA WikiText-2 TEST PPL (`7.399` BF16-head vs `7.739` Native BF16), `30/30 (100.0%)` live HumanEval, `30/30 (100.0%)` live GSM8K, `327.5 tok/s` on L40S (`205.7 tok/s` at 32K context!), and `152.3 tok/s` on L4 (`100%` bit-exact!).**
 
 - **Architecture, `v14.5` Runtime & CUDA Kernels:** [github.com/AlbertCodex/quinarylut](https://github.com/AlbertCodex/quinarylut)
 - **Base Model:** [`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B) (`Apache-2.0`)
@@ -89,9 +91,10 @@ tags:
 | **Live Executable HumanEval (30 tasks, MTP)** | **`30/30 (100.0%)`** | Real Python `exec`, greedy 100%-exact MTP CUDA Graph, no `<think>`, `0` truncated |
 | **Live GSM8K Test (30 tasks, MTP)** | **`30/30 (100.0%)`** | Exact numeric match, greedy 100%-exact MTP CUDA Graph, no `<think>`, `0` truncated |
 | **Q4-KV vs BF16-KV A/B Delta (`8 x 512`)** | **`{q4kv_delta}` PPL** | Rademacher-Hadamard Lloyd-Max 4-bit KV (`3.94x` smaller, virtually lossless!) |
-| **Live `v14.5` Speed — NVIDIA L4 (`300 GB/s`, 72W)** | **`138.3 tok/s`** *(MTP `B=3`)*<br>`79.3 tok/s` *(`B=1`)* | **`100%` bit-exact** (`2.61x` vs Day-1 `52.9 tok/s`!). Consumer proxy: `~RTX 4060 Ti 16 GB (288 GB/s)`; **RTX 3060 12 GB (`360 GB/s`)** is `+20%` & **RTX 4070 12 GB (`504 GB/s`)** is `+68%` higher bandwidth! |
-| **Live `v14.5` Speed — NVIDIA L40S (`864 GB/s`)** | **`296.7 tok/s`** *(MTP `B=3/4`)*<br>`153.2 tok/s` *(`B=1`)* | **`100%` bit-exact** (`3.01x` vs Day-1 `98.6 tok/s`!). Workstation proxy (`~RTX 4090 1008 GB/s` class); `qlut_v14_moe.cu` runs all 40 256E layers in **`2.33 ms`**! |
-| **Long-Horizon 4K / 8K / 16K / 32K NIAH** | **`4/4` (`100% HIT`)** | **`237.9 / 236.2 / 208.6 / 205.7 tok/s`** on L40S & **`111.9 / 110.3 / 105.6 / 72.2 tok/s`** on L4 — all inside **`11.06 GiB` VRAM**! |
+| **Live `v14.6` Speed — NVIDIA L4 (`300 GB/s`, 72W)** | **`152.3 tok/s`** *(`EAGLE-3` coding)*<br>`148.1 tok/s` *(`EAGLE-3` math)*<br>`79.3 tok/s` *(`B=1`)* | **`100%` bit-exact (`24/24` checks)** (`2.88x` vs Day-1 `52.9 tok/s`!). Consumer proxy: `~RTX 4060 Ti 16 GB (288 GB/s)`; **RTX 3060 12 GB (`360 GB/s`)** is `+20%` & **RTX 4070 12 GB (`504 GB/s`)** is `+68%` higher bandwidth! |
+| **Live `v14.6` Speed — NVIDIA L40S (`864 GB/s`)** | **`327.5 tok/s`** *(`EAGLE-3` math)*<br>`304.9 tok/s` *(`EAGLE-3` coding)*<br>`153.2 tok/s` *(`B=1`)* | **`100%` bit-exact (`24/24` checks)** (`3.32x` vs Day-1 `98.6 tok/s`!, `+17.2%` over `v14.5`). Workstation proxy (`~RTX 4090 1008 GB/s` class)! |
+| **Hard Olympiad / Multi-Turn 17K Coding** | **`6/6` Olympiad \\| `5/5` 17K Multi-Turn** | Real executable verification + zero-copy **`ple_mode="mmap"`** (`0.01s` warm load, `0.00 GiB` resident CPU RAM!) |
+| **Long-Horizon 4K / 8K / 16K / 32K NIAH** | **`4/4` (`100% HIT`)** | **`237.9 / 236.2 / 208.6 / 205.7 tok/s`** on L40S & **`111.9 / 110.3 / 105.6 / 76.7 tok/s`** on L4 (`sp<=128` + exact `V-skip` cuts 32K step `2.00x`!) |
 | **6-Turn Stateful Multi-Turn Dialog** | **`6/6` Zero-Drift** | **`224–294 tok/s`** (L40S) / **`104–135 tok/s`** (L4), exact recall of Turn 1 & Turn 2 across `1,350+` tokens! |
 
 ---

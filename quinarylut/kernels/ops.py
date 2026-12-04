@@ -18,6 +18,7 @@ _EXT_V14_ALT: Any = None
 _EXT_V14_RT: Any = None
 _EXT_V14_MOE: Any = None
 _EXT_V145_Q4: Any = None
+_EXT_V15_V4MOE: Any = None
 
 
 def _try_load_cached_so(build_dir: str | None, name: str) -> Any | None:
@@ -848,11 +849,11 @@ def load_v145_qwen4_ext() -> Any:
     src_path = Path(__file__).resolve().parent / "csrc" / "qlut_v145_qwen4_ops.cu"
     build_dir: str | None = None
     if Path("/vol").exists():
-        bd = Path(f"/vol/torch_ext_cache/qlut_v145_q4_3_{sm_tag}")
+        bd = Path(f"/vol/torch_ext_cache/qlut_v145_q4_4_{sm_tag}")
         bd.mkdir(parents=True, exist_ok=True)
         build_dir = str(bd)
 
-    ext_name = f"quinarylut_v145_q4_3_{sm_tag}"
+    ext_name = f"quinarylut_v145_q4_4_{sm_tag}"
     cached = _try_load_cached_so(build_dir, ext_name)
     if cached is not None:
         _EXT_V145_Q4 = cached
@@ -991,3 +992,212 @@ def v145_ple_conv_rollback(
     ple_state: torch.Tensor, ple_backup: torch.Tensor, ple_hist: torch.Tensor, *, T_acc: int
 ) -> None:
     load_v145_qwen4_ext().v145_ple_conv_rollback(ple_state, ple_backup, ple_hist, int(T_acc))
+
+
+# =============================================================================
+# QuinaryLUT v15: 4D Vector-Emission Bitshift Trellis (V4-Trellis) + H-SRT MoE
+# =============================================================================
+def load_v15_v4moe_ext() -> Any:
+    global _EXT_V15_V4MOE
+    if _EXT_V15_V4MOE is not None:
+        return _EXT_V15_V4MOE
+    import os
+    from torch.utils.cpp_extension import load
+
+    major, minor = torch.cuda.get_device_capability()
+    sm_tag = f"sm{major}{minor}"
+    os.environ["TORCH_CUDA_ARCH_LIST"] = f"{major}.{minor}"
+
+    src_path = Path(__file__).resolve().parent / "csrc" / "qlut_v15_v4moe.cu"
+    build_dir: str | None = None
+    if Path("/vol").exists():
+        bd = Path(f"/vol/torch_ext_cache/qlut_v15_v4moe_v2_{sm_tag}")
+        bd.mkdir(parents=True, exist_ok=True)
+        build_dir = str(bd)
+
+    ext_name = f"quinarylut_v15_v4moe_v2_{sm_tag}"
+    cached = _try_load_cached_so(build_dir, ext_name)
+    if cached is not None:
+        _EXT_V15_V4MOE = cached
+        return _EXT_V15_V4MOE
+
+    _EXT_V15_V4MOE = load(
+        name=ext_name,
+        sources=[str(src_path)],
+        extra_cuda_cflags=["-O3", "--use_fast_math", "-lineinfo"],
+        build_directory=build_dir,
+        verbose=False,
+    )
+    return _EXT_V15_V4MOE
+
+
+def pack_v4_cb_int8(cb_f32: torch.Tensor) -> tuple[torch.Tensor, float, torch.Tensor]:
+    """Pack [1024, 4] float32 4D codebook -> (cb_i32 [1024] int32, cb_scale float, cb_deq [1024, 4] float32)."""
+    cf = cb_f32.float().contiguous()
+    assert cf.shape == (1024, 4), f"Expected [1024, 4], got {tuple(cf.shape)}"
+    cb_scale = float(cf.abs().max().clamp_min(1e-7).item()) / 127.0
+    qi = torch.round(cf / cb_scale).clamp(-127.0, 127.0).to(torch.int8).contiguous()
+    cb_deq = (qi.float() * cb_scale).contiguous()
+    cb_i32 = qi.view(torch.int32).reshape(1024).contiguous()
+    return cb_i32, cb_scale, cb_deq
+
+
+def pack_v15_v4_block(syms_u8: torch.Tensor, rq: int) -> torch.Tensor:
+    """Vectorized GPU bit-packer for V4-Trellis: syms_u8 [M, 64] uint8 -> [M//32, rq, 32, 2] int32 (uint2)."""
+    assert 2 <= rq <= 8, f"rq must be in 2..8, got {rq}"
+    M, n_vec = syms_u8.shape
+    assert M % 32 == 0 and n_vec == 64
+    dev = syms_u8.device
+    n_u32 = 2 * rq  # 64 * rq bits = 2*rq uint32 = rq uint2
+    words = torch.zeros((M, n_u32), dtype=torch.int64, device=dev)
+    s64 = syms_u8.to(torch.int64)
+    for t in range(64):
+        bit_pos = t * rq
+        w_idx = bit_pos >> 5
+        sh = bit_pos & 31
+        sv = s64[:, t]
+        words[:, w_idx] |= (sv << sh) & 0xFFFFFFFF
+        if sh + rq > 32:
+            words[:, w_idx + 1] |= sv >> (32 - sh)
+    # Reshape [M//32, 32, rq, 2] -> permute [M//32, rq, 32, 2] (warp-coalesced uint2!)
+    return words.to(torch.uint32).view(torch.int32).view(M // 32, 32, rq, 2).permute(0, 2, 1, 3).contiguous()
+
+
+def pack_v15_v4_moe_experts(
+    syms_u8: torch.Tensor,      # [E, n_blk, M, 64] uint8
+    blk_rates: torch.Tensor,    # [E, n_blk] uint8 (values in 2..8)
+    scales_f32: torch.Tensor,   # [E, M, n_blk] float32
+) -> dict[str, torch.Tensor]:
+    """Vectorized GPU packer for E V4-Trellis MoE experts -> flat uint2 layout for v15_v4moe_routed_forward."""
+    E, n_blk, M, n_vec = syms_u8.shape
+    assert M % 32 == 0 and n_vec == 64
+    dev = syms_u8.device
+    num_tiles = M // 32
+    rates_i64 = blk_rates.to(torch.int64).reshape(-1)
+    u2_per_blk = rates_i64 * (num_tiles * 32)
+    tot_u2 = int(u2_per_blk.sum().item())
+    offs_flat = torch.zeros_like(u2_per_blk)
+    if u2_per_blk.numel() > 1:
+        offs_flat[1:] = torch.cumsum(u2_per_blk[:-1], dim=0)
+
+    packed_w2 = torch.empty((tot_u2, 2), dtype=torch.int32, device=dev)
+    syms_flat = syms_u8.reshape(E * n_blk, M, 64)
+    for rq in range(2, 9):
+        idx = torch.nonzero(rates_i64 == rq, as_tuple=False).squeeze(-1)
+        if idx.numel() == 0:
+            continue
+        n_sel = int(idx.numel())
+        p_all = pack_v15_v4_block(syms_flat.index_select(0, idx).reshape(n_sel * M, 64), rq)
+        blk_len = num_tiles * rq * 32
+        p_all = p_all.reshape(n_sel, blk_len, 2)
+        starts = offs_flat.index_select(0, idx).unsqueeze(1)
+        dst_idx = (starts + torch.arange(blk_len, device=dev, dtype=torch.int64).unsqueeze(0)).reshape(-1)
+        packed_w2.index_copy_(0, dst_idx, p_all.reshape(-1, 2))
+
+    row_max = scales_f32.abs().amax(dim=2).clamp_min(1e-7)  # [E, M]
+    row_scale = row_max.to(torch.float16).contiguous()
+    blk_scales = (
+        torch.round((scales_f32 / row_max.unsqueeze(2)).clamp(-1.0, 1.0) * 127.0)
+        .to(torch.int8)
+        .permute(0, 2, 1)
+        .contiguous()
+    )
+    return {
+        "packed_w2": packed_w2.contiguous(),
+        "blk_u2_off": offs_flat.reshape(E, n_blk).contiguous(),
+        "blk_rates": blk_rates.to(torch.uint8).contiguous(),
+        "blk_scales": blk_scales,
+        "row_scale": row_scale,
+    }
+
+
+def pack_v15_hsrt_q4(
+    U_f32: torch.Tensor,   # [E, M, R]
+    V_f32: torch.Tensor,   # [E, R, K]
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Pack Thin-QR H-SRT low-rank factors into Q4-per-row U & Q4-g32 V for v15_v4moe_routed_forward."""
+    E, M, R = U_f32.shape
+    _, R2, K = V_f32.shape
+    assert R == R2 and R % 2 == 0 and K % 32 == 0
+    uf = U_f32.float()
+    u_sc = (uf.abs().amax(dim=-1) / 7.0).clamp_min(1e-7)  # [E, M]
+    uq = torch.clamp(torch.round(uf / u_sc.unsqueeze(-1)) + 8.0, 0.0, 15.0).to(torch.uint8)
+    u_q4 = (uq[..., 0::2] | (uq[..., 1::2] << 4)).contiguous()
+
+    vf = V_f32.float().view(E, R, K // 32, 32)
+    v_sc = (vf.abs().amax(dim=-1) / 7.0).clamp_min(1e-7)  # [E, R, K//32]
+    vq = torch.clamp(torch.round(vf / v_sc.unsqueeze(-1)) + 8.0, 0.0, 15.0).to(torch.uint8).view(E, R, K)
+    v_q4 = (vq[..., 0::2] | (vq[..., 1::2] << 4)).contiguous()
+    return u_q4, u_sc.to(torch.float16).contiguous(), v_q4, v_sc.to(torch.float16).contiguous()
+
+
+def v15_v4_viterbi_encode(
+    w_in: torch.Tensor, cb_f32: torch.Tensor, rq: int, *, return_recon: bool = False
+) -> tuple[torch.Tensor, torch.Tensor] | torch.Tensor:
+    res = load_v15_v4moe_ext().v15_v4_viterbi_encode(
+        w_in.float().contiguous(), cb_f32.float().contiguous(), int(rq), bool(return_recon)
+    )
+    if return_recon:
+        return res[0], res[1]
+    return res[0]
+
+
+def v15_v4_viterbi_ldlq_step(
+    w_in: torch.Tensor,
+    hw_in: torch.Tensor,
+    cb_f32: torch.Tensor,
+    st_in: torch.Tensor | None,
+    n_emit: int,
+    rq: int,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    res = load_v15_v4moe_ext().v15_v4_viterbi_ldlq_step(
+        w_in.float().contiguous(),
+        hw_in.float().contiguous(),
+        cb_f32.float().contiguous(),
+        st_in,
+        int(n_emit),
+        int(rq),
+    )
+    return res[0], res[1], res[2]
+
+
+def v15_v4moe_routed_forward(
+    x: torch.Tensor,
+    topk_ids: torch.Tensor,
+    topk_weights: torch.Tensor,
+    gu_packed_w2: torch.Tensor,
+    gu_blk_u2_off: torch.Tensor,
+    gu_blk_rates: torch.Tensor,
+    gu_blk_scales: torch.Tensor,
+    gu_row_scale: torch.Tensor,
+    dn_packed_w2: torch.Tensor,
+    dn_blk_u2_off: torch.Tensor,
+    dn_blk_rates: torch.Tensor,
+    dn_blk_scales: torch.Tensor,
+    dn_row_scale: torch.Tensor,
+    cb_i32: torch.Tensor,
+    cb_scale: float,
+    *,
+    col_perm: torch.Tensor | None = None,
+    col_scale: torch.Tensor | None = None,
+    gu_U_q4: torch.Tensor | None = None,
+    gu_U_sc: torch.Tensor | None = None,
+    gu_V_q4: torch.Tensor | None = None,
+    gu_V_sc: torch.Tensor | None = None,
+    dn_U_q4: torch.Tensor | None = None,
+    dn_U_sc: torch.Tensor | None = None,
+    dn_V_q4: torch.Tensor | None = None,
+    dn_V_sc: torch.Tensor | None = None,
+) -> torch.Tensor:
+    return load_v15_v4moe_ext().v15_v4moe_routed_forward(
+        x.contiguous(),
+        topk_ids.to(torch.int32).contiguous(),
+        topk_weights.to(torch.float32).contiguous(),
+        col_perm,
+        col_scale,
+        gu_packed_w2, gu_blk_u2_off, gu_blk_rates, gu_blk_scales, gu_row_scale,
+        dn_packed_w2, dn_blk_u2_off, dn_blk_rates, dn_blk_scales, dn_row_scale,
+        cb_i32, float(cb_scale),
+        gu_U_q4, gu_U_sc, gu_V_q4, gu_V_sc,
+        dn_U_q4, dn_U_sc, dn_V_q4, dn_V_sc,
+    )
