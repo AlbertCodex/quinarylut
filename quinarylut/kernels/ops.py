@@ -17,6 +17,7 @@ _EXT_V13_QTIP: Any = None
 _EXT_V14_ALT: Any = None
 _EXT_V14_RT: Any = None
 _EXT_V14_MOE: Any = None
+_EXT_V145_Q4: Any = None
 
 
 def _try_load_cached_so(build_dir: str | None, name: str) -> Any | None:
@@ -389,11 +390,11 @@ def load_v12_q4_ext() -> Any:
     src_path = Path(__file__).resolve().parent / "csrc" / "qlut_v12_q4head.cu"
     build_dir: str | None = None
     if Path("/vol").exists():
-        bd = Path(f"/vol/torch_ext_cache/qlut_v12_q4_2_{sm_tag}")
+        bd = Path(f"/vol/torch_ext_cache/qlut_v12_q4_3_{sm_tag}")
         bd.mkdir(parents=True, exist_ok=True)
         build_dir = str(bd)
 
-    ext_name = f"quinarylut_v12_q4_2_{sm_tag}"
+    ext_name = f"quinarylut_v12_q4_3_{sm_tag}"
     cached = _try_load_cached_so(build_dir, ext_name)
     if cached is not None:
         _EXT_V12_Q4 = cached
@@ -627,11 +628,11 @@ def load_v14_runtime_ext() -> Any:
     src_path = Path(__file__).resolve().parent / "csrc" / "qlut_v14_runtime.cu"
     build_dir: str | None = None
     if Path("/vol").exists():
-        bd = Path(f"/vol/torch_ext_cache/qlut_v14_rt4_{sm_tag}")
+        bd = Path(f"/vol/torch_ext_cache/qlut_v14_rt5_{sm_tag}")
         bd.mkdir(parents=True, exist_ok=True)
         build_dir = str(bd)
 
-    ext_name = f"quinarylut_v14_rt4_{sm_tag}"
+    ext_name = f"quinarylut_v14_rt5_{sm_tag}"
     cached = _try_load_cached_so(build_dir, ext_name)
     if cached is not None:
         _EXT_V14_RT = cached
@@ -735,11 +736,11 @@ def load_v14_moe_ext() -> Any:
     src_path = Path(__file__).resolve().parent / "csrc" / "qlut_v14_moe.cu"
     build_dir: str | None = None
     if Path("/vol").exists():
-        bd = Path(f"/vol/torch_ext_cache/qlut_v14_moe1_{sm_tag}")
+        bd = Path(f"/vol/torch_ext_cache/qlut_v14_moe2_{sm_tag}")
         bd.mkdir(parents=True, exist_ok=True)
         build_dir = str(bd)
 
-    ext_name = f"quinarylut_v14_moe1_{sm_tag}"
+    ext_name = f"quinarylut_v14_moe2_{sm_tag}"
     cached = _try_load_cached_so(build_dir, ext_name)
     if cached is not None:
         _EXT_V14_MOE = cached
@@ -831,3 +832,162 @@ def v14_moe_routed_forward(
         dn_packed_w2, dn_blk_u2_off, dn_blk_rates, dn_blk_scales, dn_row_scale,
         cb_u32, float(cb_scale),
     )
+
+
+def load_v145_qwen4_ext() -> Any:
+    global _EXT_V145_Q4
+    if _EXT_V145_Q4 is not None:
+        return _EXT_V145_Q4
+    import os
+    from torch.utils.cpp_extension import load
+
+    major, minor = torch.cuda.get_device_capability()
+    sm_tag = f"sm{major}{minor}"
+    os.environ["TORCH_CUDA_ARCH_LIST"] = f"{major}.{minor}"
+
+    src_path = Path(__file__).resolve().parent / "csrc" / "qlut_v145_qwen4_ops.cu"
+    build_dir: str | None = None
+    if Path("/vol").exists():
+        bd = Path(f"/vol/torch_ext_cache/qlut_v145_q4_3_{sm_tag}")
+        bd.mkdir(parents=True, exist_ok=True)
+        build_dir = str(bd)
+
+    ext_name = f"quinarylut_v145_q4_3_{sm_tag}"
+    cached = _try_load_cached_so(build_dir, ext_name)
+    if cached is not None:
+        _EXT_V145_Q4 = cached
+        return _EXT_V145_Q4
+
+    _EXT_V145_Q4 = load(
+        name=ext_name,
+        sources=[str(src_path)],
+        extra_cuda_cflags=["-O3", "--use_fast_math", "-lineinfo"],
+        build_directory=build_dir,
+        verbose=False,
+    )
+    return _EXT_V145_Q4
+
+
+def pack_w8a16_row(w: torch.Tensor, device: torch.device | None = None) -> tuple[torch.Tensor, torch.Tensor]:
+    """Symmetric per-row INT8 packer -> (w_i8 [M, K] int8, w_sc [M] fp16) (~36-49 dB SQNR, 2x smaller!)."""
+    wf = w.to(device=device, dtype=torch.float32) if device is not None else w.float()
+    sc = (wf.abs().amax(dim=-1) / 127.0).clamp_min(1e-7)
+    qi = torch.round(wf / sc.unsqueeze(-1)).clamp(-127.0, 127.0).to(torch.int8).contiguous()
+    return qi, sc.to(torch.float16).contiguous()
+
+
+def pack_hc_up_w8(w_up: torch.Tensor, hc_count: int = 4, device: torch.device | None = None) -> tuple[torch.Tensor, torch.Tensor]:
+    """Pack Hyper-Connection up [4*H, R] -> permuted [H, 4, R] int8 + [H, 4] fp16 for zero-HBM fused mix!"""
+    wf = w_up.to(device=device, dtype=torch.float32) if device is not None else w_up.float()
+    M, R = wf.shape
+    H = M // hc_count
+    sc = (wf.abs().amax(dim=-1) / 127.0).clamp_min(1e-7)
+    qi = torch.round(wf / sc.unsqueeze(-1)).clamp(-127.0, 127.0).to(torch.int8)
+    qi_p = qi.view(hc_count, H, R).permute(1, 0, 2).contiguous()
+    sc_p = sc.view(hc_count, H).permute(1, 0).to(torch.float16).contiguous()
+    return qi_p, sc_p
+
+
+def pack_mtp_moe_q4(w_e: torch.Tensor, device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
+    """Fast chunked GPU packer for MTP 256-expert [E, M, K] -> Q4-g32 (w_q4 [E, M, K//2] uint8, w_sc [E, M, K//32] fp16)."""
+    E, M, K = int(w_e.shape[0]), int(w_e.shape[1]), int(w_e.shape[2])
+    assert K % 128 == 0
+    num_g = K // 32
+    q4_out = torch.empty((E, M, K // 2), dtype=torch.uint8, device=device)
+    sc_out = torch.empty((E, M, num_g), dtype=torch.float16, device=device)
+    chunk = 32
+    for e0 in range(0, E, chunk):
+        e1 = min(E, e0 + chunk)
+        wf = w_e[e0:e1].to(device=device, dtype=torch.float32)
+        wb = wf.view(e1 - e0, M, num_g, 32)
+        sc = (wb.abs().amax(dim=-1) * 0.90 / 7.0).clamp_min(1e-7)
+        u = torch.clamp(torch.round(wb / sc.unsqueeze(-1)) + 8.0, 0.0, 15.0).to(torch.uint8).view(e1 - e0, M, K)
+        q4_out[e0:e1].copy_(u[..., 0::2] | (u[..., 1::2] << 4))
+        sc_out[e0:e1].copy_(sc.to(torch.float16))
+        del wf, wb, sc, u
+    return q4_out.contiguous(), sc_out.contiguous()
+
+
+def v145_grouped_rmsnorm(x: torch.Tensor, w1p: torch.Tensor, group_size: int = 2048, eps: float = 1e-6) -> torch.Tensor:
+    return load_v145_qwen4_ext().v145_grouped_rmsnorm(x.contiguous(), w1p, int(group_size), float(eps))
+
+
+def v145_w8a16_gemv(x: torch.Tensor, w_i8: torch.Tensor, w_sc: torch.Tensor) -> torch.Tensor:
+    return load_v145_qwen4_ext().v145_w8a16_gemv(x.contiguous(), w_i8, w_sc)
+
+
+def v145_hc_down_inj_w8(
+    hn: torch.Tensor, w_di_i8: torch.Tensor, w_di_sc: torch.Tensor, *, rank: int = 256, hc_count: int = 4
+) -> tuple[torch.Tensor, torch.Tensor]:
+    res = load_v145_qwen4_ext().v145_hc_down_inj_w8(hn.contiguous(), w_di_i8, w_di_sc, int(rank), int(hc_count))
+    return res[0], res[1]
+
+
+def v145_hc_up_mix_w8(
+    mix: torch.Tensor, hn: torch.Tensor, w_up_i8: torch.Tensor, w_up_sc: torch.Tensor
+) -> torch.Tensor:
+    return load_v145_qwen4_ext().v145_hc_up_mix_w8(mix.contiguous(), hn.contiguous(), w_up_i8, w_up_sc)
+
+
+def v145_hc_resid_add_inplace(h: torch.Tensor, y: torch.Tensor, inj: torch.Tensor) -> None:
+    load_v145_qwen4_ext().v145_hc_resid_add_inplace(h, y.contiguous(), inj.contiguous())
+
+
+def v145_bf16_gemv_exact(x: torch.Tensor, w: torch.Tensor) -> torch.Tensor:
+    return load_v145_qwen4_ext().v145_bf16_gemv_exact(x.contiguous(), w.contiguous())
+
+
+def v145_shared_expert_w8_add(
+    x: torch.Tensor, y_routed: torch.Tensor,
+    sh_gu_i8: torch.Tensor, sh_gu_sc: torch.Tensor,
+    sh_dn_i8: torch.Tensor, sh_dn_sc: torch.Tensor,
+    sh_gate_s_w: torch.Tensor,
+) -> torch.Tensor:
+    return load_v145_qwen4_ext().v145_shared_expert_w8_add(
+        x.contiguous(), y_routed, sh_gu_i8, sh_gu_sc, sh_dn_i8, sh_dn_sc, sh_gate_s_w
+    )
+
+
+def v145_router_topk8_bf16(x: torch.Tensor, router_w: torch.Tensor, norm_topk_prob: bool = True) -> tuple[torch.Tensor, torch.Tensor]:
+    res = load_v145_qwen4_ext().v145_router_topk8_bf16(x.contiguous(), router_w, bool(norm_topk_prob))
+    return res[0], res[1]
+
+
+def v145_qsa_prep_qkv_q4write(
+    qkv: torch.Tensor, q_norm_1p: torch.Tensor, k_norm_1p: torch.Tensor,
+    cos_tab: torch.Tensor, sin_tab: torch.Tensor, pos_ids: torch.Tensor,
+    k_q4: torch.Tensor, k_sc: torch.Tensor, v_q4: torch.Tensor, v_sc: torch.Tensor,
+    *, num_q: int = 16, num_kv: int = 2, eps: float = 1e-6,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    res = load_v145_qwen4_ext().v145_qsa_prep_qkv_q4write(
+        qkv.contiguous(), q_norm_1p, k_norm_1p, cos_tab, sin_tab, pos_ids.contiguous(),
+        k_q4, k_sc, v_q4, v_sc, int(num_q), int(num_kv), float(eps),
+    )
+    return res[0], res[1]
+
+
+def v145_gqa_q4_decode_splitkv(
+    q_in: torch.Tensor, gate_in: torch.Tensor,
+    k_q4: torch.Tensor, k_sc: torch.Tensor, v_q4: torch.Tensor, v_sc: torch.Tensor,
+    pos_ids: torch.Tensor, *, sm_scale: float = 0.0625, n_splits: int = 8,
+) -> torch.Tensor:
+    return load_v145_qwen4_ext().v145_gqa_q4_decode_splitkv(
+        q_in.contiguous(), gate_in.contiguous(), k_q4, k_sc, v_q4, v_sc,
+        pos_ids.contiguous(), float(sm_scale), int(n_splits),
+    )
+
+
+def v145_mtp_moe_q4_forward(
+    x: torch.Tensor, topk_ids: torch.Tensor, topk_w: torch.Tensor,
+    gu_q4: torch.Tensor, gu_sc: torch.Tensor, dn_q4: torch.Tensor, dn_sc: torch.Tensor,
+) -> torch.Tensor:
+    return load_v145_qwen4_ext().v145_mtp_moe_q4_forward(
+        x.contiguous(), topk_ids.to(torch.int32).contiguous(), topk_w.to(torch.float32).contiguous(),
+        gu_q4, gu_sc, dn_q4, dn_sc,
+    )
+
+
+def v145_ple_conv_rollback(
+    ple_state: torch.Tensor, ple_backup: torch.Tensor, ple_hist: torch.Tensor, *, T_acc: int
+) -> None:
+    load_v145_qwen4_ext().v145_ple_conv_rollback(ple_state, ple_backup, ple_hist, int(T_acc))

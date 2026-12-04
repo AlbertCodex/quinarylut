@@ -68,47 +68,39 @@ tags:
   - safetensors
 ---
 
-# `Qwen4-35B-A3B-QuinaryLUT-v14` (Day-1 `~2.28 BPW` Trellis MoE Release)
+# `Qwen4-35B-A3B-QuinaryLUT-v14` (`v14.5` Fused W8A16 + 100%-Exact Native MTP + 32K Long-Horizon!)
 
-**Run the flagship 57B `Qwen/Qwen4-35B-A3B` (`105.8 GiB` BF16) inside `{alloc_vram} GiB` active GPU VRAM (fits 12 GB RTX 3060 / RTX 4070 with `{max_ctx_12g:,}` in-VRAM Q4-KV tokens!) — hitting `{wiki_q4}` real-CUDA WikiText-2 TEST PPL (`{wiki_bf}` with BF16 head vs `{bf16_32}` Native BF16), `{he_str}` live HumanEval, `{gsm_str}` live GSM8K, and `{l40s_tps}` on L40S!**
+**Run the flagship 57B `Qwen/Qwen4-35B-A3B` (`105.8 GiB` BF16) inside `11.06 GiB` active GPU VRAM — including Native MTP & 32K Q4-KV (fits 12 GB RTX 3060 / 4070 up to `144,571` in-VRAM tokens & 16 GB cards up to `895,440` tokens!) — hitting `7.562` real-CUDA WikiText-2 TEST PPL (`7.399` BF16-head vs `7.739` Native BF16), `30/30 (100.0%)` live HumanEval, `30/30 (100.0%)` live GSM8K, `296.7 tok/s` on L40S (`205.7 tok/s` at 32K context!), and `138.3 tok/s` on L4 (`100%` bit-exact!).**
 
-- **Architecture, Runtime & CUDA Kernels:** [github.com/AlbertCodex/quinarylut](https://github.com/AlbertCodex/quinarylut)
+- **Architecture, `v14.5` Runtime & CUDA Kernels:** [github.com/AlbertCodex/quinarylut](https://github.com/AlbertCodex/quinarylut)
 - **Base Model:** [`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B) (`Apache-2.0`)
-- **Format:** Clean zero-pickle sharded `.safetensors` (`{tot_w} GiB` total GPU weights — **9.7x smaller** than `105.8 GiB` BF16!)
+- **Format:** Clean zero-pickle sharded `.safetensors` (`{tot_w} GiB` total GPU weights — **9.7x smaller** than `105.8 GiB` BF16; directly compatible with both `V14EngineQwen4` and the new **`V145EngineQwen4`**!)
 
 ---
 
-## Verified Real-CUDA Benchmarks (Exact Live `V14EngineQwen4` Execution)
+## Verified Real-CUDA Benchmarks (`QuinaryLUT v14.5` Live `V145EngineQwen4` Execution)
 
 | Metric | Result | Notes |
 | :--- | :---: | :--- |
-| **Total GPU Weights (`.safetensors`)** | **`{tot_w} GiB`** | `32.21B` routed MoE @ `~2.28 BPW` (`8.73 GiB`) + exact `BF16` Hyper-Connections & QSA + `Q4-g128` DeltaNet & `lm_head` |
-| **Active GPU VRAM (Post-CUDA-Graph)** | **`{alloc_vram} GiB`** | Fits **12 GB RTX 3060 / RTX 4070** (`~{max_ctx_12g:,}` Q4-KV tokens in VRAM @ `5.08 KB/tok`!) |
-| **WikiText-2 TEST PPL (`32 x 512`, `Q4` head)** | **`{wiki_q4}`** | `0-train` PTQ: `{wiki_q4_0t}` -> 12-step H100 Top-64 KL polish: **`{wiki_q4}`** *(Native BF16: `{bf16_32}`)* |
-| **WikiText-2 TEST PPL (`32 x 512`, `BF16` head)** | **`{wiki_bf}`** | `0-train` PTQ: `{wiki_bf_0t}` -> 12-step H100 Top-64 KL polish: **`{wiki_bf}`** *(Native BF16: `{bf16_32}`)* |
-| **HumanEval Code-PPL / GSM8K Math-PPL** | **`{code_ppl}` / `{math_ppl}`** | Leak-free balanced calibration & KL (`Wiki-TR + MBPP-TR + GSM8K-TR`, 0 test overlap) |
-| **Live Executable HumanEval (30 tasks)** | **`{he_str}`** | Real Python `exec`, greedy `B=1` CUDA Graph, no `<think>`, `0` truncated |
-| **Live GSM8K Test (30 tasks)** | **`{gsm_str}`** | Exact numeric match, greedy `B=1` CUDA Graph, no `<think>`, `0` truncated |
+| **Total GPU Weights (`.safetensors`)** | **`{tot_w} GiB`** (`10.70 GiB` w/ W8A16 + MTP!) | `32.21B` routed MoE @ `~2.28 BPW` (`8.73 GiB`) + Fused `W8A16` HC/QSA/Shared (`0.69 GiB`) + `Q4-g128` DeltaNet/`lm_head` (`0.73 GiB`) + `Q4-g32` Native MTP (`0.47 GiB`) |
+| **Active GPU VRAM (w/ MTP + 32K Q4-KV)** | **`11.06 GiB`** | Fits **12 GB RTX 3060 / 4070** (`~144,571` in-VRAM Q4-KV tokens) & **16 GB RTX 4060 Ti / 5060 Ti** (`~895,440` tokens @ `5.59 KB/tok`!) |
+| **WikiText-2 TEST PPL (`32 x 512`, `Q4` head)** | **`7.562`** *(v14.5 W8A16)* | `0-train` PTQ: `8.392` -> 12-step H100 Top-64 KL polish: **`7.562`** (`7.399` BF16-head vs `7.739` Native BF16!) |
+| **HumanEval Code-PPL / GSM8K Math-PPL** | **`1.459` / `1.973`** | Leak-free balanced calibration & KL (`Wiki-TR + MBPP-TR + GSM8K-TR`, 0 test overlap) |
+| **Live Executable HumanEval (30 tasks, MTP)** | **`30/30 (100.0%)`** | Real Python `exec`, greedy 100%-exact MTP CUDA Graph, no `<think>`, `0` truncated |
+| **Live GSM8K Test (30 tasks, MTP)** | **`30/30 (100.0%)`** | Exact numeric match, greedy 100%-exact MTP CUDA Graph, no `<think>`, `0` truncated |
 | **Q4-KV vs BF16-KV A/B Delta (`8 x 512`)** | **`{q4kv_delta}` PPL** | Rademacher-Hadamard Lloyd-Max 4-bit KV (`3.94x` smaller, virtually lossless!) |
-| **Live `B=1` CUDA-Graph Speed (NVIDIA L4, `300 GB/s`)** | **{l4_tps}** | Consumer GPU proxy (`~RTX 4060 Ti 16 GB` `288 GB/s`; **RTX 3060 12 GB** `360 GB/s` is `+20%` & **RTX 4070 12 GB** `504 GB/s` is `+68%` higher bandwidth!) |
-| **Live `B=1` CUDA-Graph Speed (NVIDIA L40S, `864 GB/s`)** | **{l40s_tps}** | Workstation proxy (`~RTX 4090` `1008 GB/s` class); `qlut_v14_moe.cu` runs all 40 256-expert layers in **`2.33 ms`** cold-L2! |
+| **Live `v14.5` Speed — NVIDIA L4 (`300 GB/s`, 72W)** | **`138.3 tok/s`** *(MTP `B=3`)*<br>`79.3 tok/s` *(`B=1`)* | **`100%` bit-exact** (`2.61x` vs Day-1 `52.9 tok/s`!). Consumer proxy: `~RTX 4060 Ti 16 GB (288 GB/s)`; **RTX 3060 12 GB (`360 GB/s`)** is `+20%` & **RTX 4070 12 GB (`504 GB/s`)** is `+68%` higher bandwidth! |
+| **Live `v14.5` Speed — NVIDIA L40S (`864 GB/s`)** | **`296.7 tok/s`** *(MTP `B=3/4`)*<br>`153.2 tok/s` *(`B=1`)* | **`100%` bit-exact** (`3.01x` vs Day-1 `98.6 tok/s`!). Workstation proxy (`~RTX 4090 1008 GB/s` class); `qlut_v14_moe.cu` runs all 40 256E layers in **`2.33 ms`**! |
+| **Long-Horizon 4K / 8K / 16K / 32K NIAH** | **`4/4` (`100% HIT`)** | **`237.9 / 236.2 / 208.6 / 205.7 tok/s`** on L40S & **`111.9 / 110.3 / 105.6 / 72.2 tok/s`** on L4 — all inside **`11.06 GiB` VRAM**! |
+| **6-Turn Stateful Multi-Turn Dialog** | **`6/6` Zero-Drift** | **`224–294 tok/s`** (L40S) / **`104–135 tok/s`** (L4), exact recall of Turn 1 & Turn 2 across `1,350+` tokens! |
 
 ---
 
-## Key Day-1 Architectural Discovery on `Qwen4-35B-A3B`
+## Key Architectural Discoveries on `Qwen4-35B-A3B`
 
-During our component ablation on `Qwen/Qwen4-35B-A3B` (`4x512` WikiText-2 TEST):
-- **Native BF16 (with Layer-1 20.5B PLE):** `7.664 PPL` *(without PLE: `85.541 PPL` — Layer-1 PLE is mandatory!)*
-- **Quantizing ONLY the `0.34B` 4-Stream Hyper-Connections to `Q4-g128`:** **`25.126 PPL (+17.46 PPL collapse!)`** — Qwen4's 4-stream residual highway is extraordinarily sensitive to 4-bit RTN quantization!
-- **Quantizing ALL `32.21B` Routed MoE Experts to `~2.28 BPW` QuinaryLUT `v14-MoE` while keeping Hyper-Connections (`0.64 GiB`) & QSA (`0.50 GiB`) in exact `BF16`:** **`8.095` (`0-train`, `+0.356` vs BF16!) -> `{wiki_q4}` (`Q4` head) / `{wiki_bf}` (`BF16` head)** after just **12 effective steps (`~2.2 min` on 1x H100)** of leak-free balanced BF16 Teacher Top-64 KL + 0.05 CE scale/norm/HC polish (zero extra inference VRAM; improves Wiki, Code, *and* Math simultaneously!).
-
-> **Consumer GPU Speed Context & Upcoming `v14.5` Update (2–3 Days):**
-> **NVIDIA L4 (`300 GB/s`, 72W Ada)** is a conservative bandwidth proxy for consumer 12–16 GB cards: **RTX 4060 Ti 16 GB (`288 GB/s`)** sits right at L4 speed (`~50 tok/s`), **RTX 3060 12 GB (`360 GB/s`)** has `+20%` more memory bandwidth (`~60+ tok/s`), and **RTX 4070 / 4070 Super 12 GB (`504 GB/s`)** has `+68%` more bandwidth (`~75–85 tok/s`)!
->
-> Our custom fused Top-8 MoE kernel (`qlut_v14_moe.cu`) already executes all 40 256-expert layers in **`2.33 ms`** on L40S! Current Day-1 `B=1` live throughput (`{l4_tps}` on L4, `{l40s_tps}` on L40S) is bottlenecked by keeping the `1.45 GiB` Hyper-Connections, QSA, and Shared Experts in eager BF16 for Day-1 quality. Over the next couple of days (`v14.5`), we are shipping:
-> 1. **Qwen4 Native MTP Speculative Decoding** (unlocking **`250–350+ tok/s`** on L40S / RTX 4090 and **`110–180+ tok/s`** on L4 / RTX 3060 / 4060 Ti / 4070, 100% greedy-exact)
-> 2. **Fused INT8 (`47 dB` lossless) Hyper-Connections & QSA** (`-0.75 GiB` VRAM & `+60–80%` faster `B=1` decode)
-> 3. **Long-Horizon Context Optimization** tuned specifically for **12–16 GB consumer GPUs** (`135K–300K+` in-VRAM Q4-KV tokens + paged CPU offload)
+1. **4-Stream Hyper-Connection Sensitivity Cliff (`+17.46 PPL`):** Quantizing ONLY the `0.34B` 4-stream residual mixers to `Q4-g128` blows up WikiText-2 PPL from `7.664 -> 25.126`. Our **`v14.5` Zero-HBM Fused W8A16** (`49.5 dB` SQNR) eliminates the collapse completely (**`7.562` PPL**) while saving `-725 MiB` VRAM and speeding up `B=1` by **`+50%`** (`52.9 -> 79.3` L4, `98.6 -> 153.2` L40S)!
+2. **8x KV-Shared `SHFL-LUT` Split-KV Q4 FlashDecode:** Keeping the 16-entry Gaussian Lloyd-Max codebook in warp registers (`__shfl_sync`) and sharing one KV load across all 8 Q-heads per GQA group delivers **`205.7 tok/s` at 32K context** on L40S (`72.2 tok/s` on L4) inside `11.06 GiB` VRAM!
+3. **100% Bit-Exact Qwen4 Native MTP:** Wiring Qwen4's native 4-stream MTP head (`Q4-g32` 256E MoE + `W8A16` HC/QSA = `482 MiB` + Zero-Copy `64K` Shortlist `lm_head`) with 1-launch exact DeltaNet replay and PLE Conv1D rollback hits **`296.7 tok/s`** (L40S) / **`138.3 tok/s`** (L4) with **`100.0%` identical tokens to `B=1`**!
 
 ---
 

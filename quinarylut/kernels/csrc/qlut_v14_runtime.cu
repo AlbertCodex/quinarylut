@@ -106,16 +106,22 @@ __global__ void v14_causal_conv1d_silu_trace_kernel(
     if (c >= C) return;
 
     // Lock-free safe-head check on first num_v_heads threads (zero extra launch!)
+    // When max_fb_slots >= 960 (Qwen4 30L x 32H exact mode), snapshot EVERY head for 100% bit-exact forward replay!
     if (trace_enabled && c < num_v_heads) {
-        const float neg_exp_A = -expf(A_log[c]);
-        const float dt_b = dt_bias[c];
-        float min_dec = 1.0f;
-        for (int t = 0; t < T_len; ++t) {
-            float av = to_f32(a_in[t * num_v_heads + c]);
-            float dc = expf(neg_exp_A * softplus_f(av + dt_b));
-            min_dec = fminf(min_dec, dc);
+        const bool force_exact_all = (max_fb_slots >= 960);
+        bool need_fb = force_exact_all;
+        if (!need_fb) {
+            const float neg_exp_A = -expf(A_log[c]);
+            const float dt_b = dt_bias[c];
+            float min_dec = 1.0f;
+            for (int t = 0; t < T_len; ++t) {
+                float av = to_f32(a_in[t * num_v_heads + c]);
+                float dc = expf(neg_exp_A * softplus_f(av + dt_b));
+                min_dec = fminf(min_dec, dc);
+            }
+            need_fb = (min_dec < 0.15f);
         }
-        if (min_dec < 0.15f) {
+        if (need_fb) {
             int slot = atomicAdd(rb_fb_counter, 1);
             rb_fb_slot_layer[c] = (slot < max_fb_slots) ? slot : -1;
         } else {
@@ -717,6 +723,7 @@ __global__ void v14_gqa_q4_decode_d256_kernel(
     float o[8];
     #pragma unroll
     for (int i = 0; i < 8; ++i) o[i] = 0.0f;
+    const float lut_reg = kLL4Val[lane & 15];
 
     for (int s = warp_id; s <= max_k; s += 4) {
         const uint32_t kw = __ldg(k_head + static_cast<int64_t>(s) * 32 + lane);
@@ -724,7 +731,8 @@ __global__ void v14_gqa_q4_decode_d256_kernel(
         float dot = 0.0f;
         #pragma unroll
         for (int i = 0; i < 8; ++i) {
-            dot = fmaf(q[i], kLL4Val[(kw >> (i * 4)) & 0xFu], dot);
+            float kv = __shfl_sync(0xffffffffu, lut_reg, (kw >> (i * 4)) & 0xFu);
+            dot = fmaf(q[i], kv, dot);
         }
         #pragma unroll
         for (int mask = 16; mask >= 1; mask >>= 1) {
@@ -741,7 +749,8 @@ __global__ void v14_gqa_q4_decode_d256_kernel(
         const float bv = beta * __half2float(__ldg(vsc_head + s));
         #pragma unroll
         for (int i = 0; i < 8; ++i) {
-            o[i] = fmaf(bv, kLL4Val[(vw >> (i * 4)) & 0xFu], o[i] * alpha);
+            float vv = __shfl_sync(0xffffffffu, lut_reg, (vw >> (i * 4)) & 0xFu);
+            o[i] = fmaf(bv, vv, o[i] * alpha);
         }
     }
 

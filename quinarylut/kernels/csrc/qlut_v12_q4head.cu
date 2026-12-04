@@ -299,6 +299,7 @@ torch::Tensor launch_q4_typed(
         int rem = B - b_off;
         if (rem >= 12)      { dispatch(std::integral_constant<int, 12>{}, b_off); b_off += 12; }
         else if (rem >= 8)  { dispatch(std::integral_constant<int,  8>{}, b_off); b_off +=  8; }
+        else if (rem >= 6)  { dispatch(std::integral_constant<int,  6>{}, b_off); b_off +=  6; }
         else if (rem >= 5)  { dispatch(std::integral_constant<int,  5>{}, b_off); b_off +=  5; }
         else if (rem == 4)  { dispatch(std::integral_constant<int,  4>{}, b_off); b_off +=  4; }
         else if (rem == 3)  { dispatch(std::integral_constant<int,  3>{}, b_off); b_off +=  3; }

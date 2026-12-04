@@ -29,11 +29,16 @@ __device__ __forceinline__ float to_f32(__nv_bfloat16 x) { return __bfloat162flo
 __device__ __forceinline__ __nv_bfloat16 from_f32(float x) { return __float2bfloat16_rn(x); }
 __device__ __forceinline__ float silu_f(float x) { return x / (1.0f + expf(-x)); }
 
-__device__ __forceinline__ uint2 ldg_cs_u2(const uint2* ptr) {
-    uint2 r;
-    asm volatile("ld.global.cs.v2.u32 {%0,%1}, [%2];\n"
-                 : "=r"(r.x), "=r"(r.y) : "l"(ptr));
-    return r;
+template <bool CACHE_L2>
+__device__ __forceinline__ uint2 load_w_u2(const uint2* ptr) {
+    if constexpr (CACHE_L2) {
+        return __ldg(ptr);
+    } else {
+        uint2 r;
+        asm volatile("ld.global.cs.v2.u32 {%0,%1}, [%2];\n"
+                     : "=r"(r.x), "=r"(r.y) : "l"(ptr));
+        return r;
+    }
 }
 
 __device__ __forceinline__ void fwht_256_warp_inplace(float v[8], int lane) {
@@ -121,7 +126,7 @@ __global__ void v14_moe_perm_fwht256_i8_kernel(
 }
 
 // Zero-Branch Compile-Time Single-Slot Alternating-Pair Bitshift Trellis Decoder (B=1 per slot!)
-template <int RQ, int PAIRS, int IT>
+template <int RQ, int PAIRS, bool CACHE_L2, int IT>
 __device__ __forceinline__ void decode_step_b1(
     const uint2* __restrict__ w2_base, int lane,
     const uint16_t* __restrict__ s_cb, const int32_t* __restrict__ qx_base,
@@ -143,7 +148,7 @@ __device__ __forceinline__ void decode_step_b1(
     if constexpr (IT > 0 && P_LO > PREV_P_LO) {
         cur_p = nxt_p;
         if constexpr (P_LO + 1 < PAIRS) {
-            nxt_p = ldg_cs_u2(w2_base + (P_LO + 1) * 32 + lane);
+            nxt_p = load_w_u2<CACHE_L2>(w2_base + (P_LO + 1) * 32 + lane);
         }
     }
 
@@ -178,18 +183,19 @@ __device__ __forceinline__ void decode_step_b1(
     acc = __dp4a(w23, x01.y, acc);
 }
 
-template <int RQ, int N_STEPS, int... ITS>
+template <int RQ, int N_STEPS, bool CACHE_L2, int... ITS>
 __device__ __forceinline__ void decode_chunk_b1(
     const uint2* __restrict__ w2_base, int lane,
     const uint16_t* __restrict__ s_cb, const int32_t* __restrict__ qx_base,
     uint32_t& st, int32_t& acc, std::integer_sequence<int, ITS...>
 ) {
     constexpr int PAIRS = (N_STEPS * 2 * RQ) >> 6;
-    uint2 cur_p = ldg_cs_u2(w2_base + lane);
-    uint2 nxt_p = (PAIRS > 1) ? ldg_cs_u2(w2_base + 32 + lane) : cur_p;
-    (decode_step_b1<RQ, PAIRS, ITS>(w2_base, lane, s_cb, qx_base, cur_p, nxt_p, st, acc), ...);
+    uint2 cur_p = load_w_u2<CACHE_L2>(w2_base + lane);
+    uint2 nxt_p = (PAIRS > 1) ? load_w_u2<CACHE_L2>(w2_base + 32 + lane) : cur_p;
+    (decode_step_b1<RQ, PAIRS, CACHE_L2, ITS>(w2_base, lane, s_cb, qx_base, cur_p, nxt_p, st, acc), ...);
 }
 
+template <bool CACHE_L2>
 __device__ __forceinline__ int32_t decode_block_b1(
     const uint2* __restrict__ w2_tile, int lane, int rq,
     const uint16_t* __restrict__ s_cb, const int32_t* __restrict__ qx_blk
@@ -200,33 +206,33 @@ __device__ __forceinline__ int32_t decode_block_b1(
         case 8:
             #pragma unroll 1
             for (int g = 0; g < 8; ++g)
-                decode_chunk_b1<8, 4>(w2_tile + g * 32, lane, s_cb, qx_blk + g * 8, st, acc, std::make_integer_sequence<int, 4>{});
+                decode_chunk_b1<8, 4, CACHE_L2>(w2_tile + g * 32, lane, s_cb, qx_blk + g * 8, st, acc, std::make_integer_sequence<int, 4>{});
             break;
         case 12:
             #pragma unroll 1
             for (int g = 0; g < 4; ++g)
-                decode_chunk_b1<12, 8>(w2_tile + g * 3 * 32, lane, s_cb, qx_blk + g * 16, st, acc, std::make_integer_sequence<int, 8>{});
+                decode_chunk_b1<12, 8, CACHE_L2>(w2_tile + g * 3 * 32, lane, s_cb, qx_blk + g * 16, st, acc, std::make_integer_sequence<int, 8>{});
             break;
         case 6:
             #pragma unroll 1
             for (int g = 0; g < 2; ++g)
-                decode_chunk_b1<6, 16>(w2_tile + g * 3 * 32, lane, s_cb, qx_blk + g * 32, st, acc, std::make_integer_sequence<int, 16>{});
+                decode_chunk_b1<6, 16, CACHE_L2>(w2_tile + g * 3 * 32, lane, s_cb, qx_blk + g * 32, st, acc, std::make_integer_sequence<int, 16>{});
             break;
         case 10:
             #pragma unroll 1
             for (int g = 0; g < 2; ++g)
-                decode_chunk_b1<10, 16>(w2_tile + g * 5 * 32, lane, s_cb, qx_blk + g * 32, st, acc, std::make_integer_sequence<int, 16>{});
+                decode_chunk_b1<10, 16, CACHE_L2>(w2_tile + g * 5 * 32, lane, s_cb, qx_blk + g * 32, st, acc, std::make_integer_sequence<int, 16>{});
             break;
-        case 7:  decode_chunk_b1<7,  32>(w2_tile, lane, s_cb, qx_blk, st, acc, std::make_integer_sequence<int, 32>{}); break;
-        case 9:  decode_chunk_b1<9,  32>(w2_tile, lane, s_cb, qx_blk, st, acc, std::make_integer_sequence<int, 32>{}); break;
-        case 11: decode_chunk_b1<11, 32>(w2_tile, lane, s_cb, qx_blk, st, acc, std::make_integer_sequence<int, 32>{}); break;
+        case 7:  decode_chunk_b1<7,  32, CACHE_L2>(w2_tile, lane, s_cb, qx_blk, st, acc, std::make_integer_sequence<int, 32>{}); break;
+        case 9:  decode_chunk_b1<9,  32, CACHE_L2>(w2_tile, lane, s_cb, qx_blk, st, acc, std::make_integer_sequence<int, 32>{}); break;
+        case 11: decode_chunk_b1<11, 32, CACHE_L2>(w2_tile, lane, s_cb, qx_blk, st, acc, std::make_integer_sequence<int, 32>{}); break;
         default: break;
     }
     return acc;
 }
 
 // Kernel 2 & 4: Unified Fused Top-K MoE Expert GEMV (SHARED_X=true for gate_up, SHARED_X=false + weighted for down!)
-template <bool SHARED_X, bool APPLY_WEIGHT>
+template <bool SHARED_X, bool APPLY_WEIGHT, bool CACHE_L2>
 __global__ __launch_bounds__(64, 8)
 void v14_moe_expert_gemv_kernel(
     const uint2* __restrict__ packed_w2,        // flat buffer across all E experts
@@ -269,7 +275,7 @@ void v14_moe_expert_gemv_kernel(
         const int rq = static_cast<int>(__ldg(blk_rates + eb_base + blk));
         const int64_t b_off = __ldg(blk_u2_off + eb_base + blk);
         const uint2* w2_tile = packed_w2 + b_off + static_cast<int64_t>(tile) * rq * 32;
-        const int32_t acc = decode_block_b1(w2_tile, lane, rq, s_cb, qx_s + blk * 64);
+        const int32_t acc = decode_block_b1<CACHE_L2>(w2_tile, lane, rq, s_cb, qx_s + blk * 64);
         const float ws = static_cast<float>(__ldg(blk_scales + (eb_base + blk) * M + m));
         const float xsc = __ldg(xsc_s + blk);
         y_acc = fmaf(static_cast<float>(acc), ws * xsc, y_acc);
@@ -412,17 +418,29 @@ torch::Tensor v14_moe_routed_forward(
         perm_ptr, qx_t.data_ptr<int32_t>(), xsc_t.data_ptr<float>(), H, num_blk_h
     );
 
-    // 2. Fused Top-K gate_up GEMV
+    // 2. Fused Top-K gate_up GEMV (use L2 cache when B > 1 so shared hot experts hit 48-96 MB L2!)
     const int gu_tiles = M_gu / WARP_M;
-    v14_moe_expert_gemv_kernel<true, false><<<dim3((gu_tiles + 1) / 2, slots), 64, 0, stream>>>(
-        reinterpret_cast<const uint2*>(gu_packed_w2.data_ptr()),
-        gu_blk_u2_off.data_ptr<int64_t>(), gu_blk_rates.data_ptr<uint8_t>(),
-        gu_blk_scales.data_ptr<int8_t>(), reinterpret_cast<const __half*>(gu_row_scale.data_ptr()),
-        reinterpret_cast<const uint32_t*>(cb_u32.data_ptr()), cb_div_127,
-        qx_t.data_ptr<int32_t>(), xsc_t.data_ptr<float>(),
-        topk_ids.data_ptr<int32_t>(), nullptr,
-        gu_t.data_ptr(), M_gu, gu_tiles, num_blk_h, top_k
-    );
+    if (B > 1) {
+        v14_moe_expert_gemv_kernel<true, false, true><<<dim3((gu_tiles + 1) / 2, slots), 64, 0, stream>>>(
+            reinterpret_cast<const uint2*>(gu_packed_w2.data_ptr()),
+            gu_blk_u2_off.data_ptr<int64_t>(), gu_blk_rates.data_ptr<uint8_t>(),
+            gu_blk_scales.data_ptr<int8_t>(), reinterpret_cast<const __half*>(gu_row_scale.data_ptr()),
+            reinterpret_cast<const uint32_t*>(cb_u32.data_ptr()), cb_div_127,
+            qx_t.data_ptr<int32_t>(), xsc_t.data_ptr<float>(),
+            topk_ids.data_ptr<int32_t>(), nullptr,
+            gu_t.data_ptr(), M_gu, gu_tiles, num_blk_h, top_k
+        );
+    } else {
+        v14_moe_expert_gemv_kernel<true, false, false><<<dim3((gu_tiles + 1) / 2, slots), 64, 0, stream>>>(
+            reinterpret_cast<const uint2*>(gu_packed_w2.data_ptr()),
+            gu_blk_u2_off.data_ptr<int64_t>(), gu_blk_rates.data_ptr<uint8_t>(),
+            gu_blk_scales.data_ptr<int8_t>(), reinterpret_cast<const __half*>(gu_row_scale.data_ptr()),
+            reinterpret_cast<const uint32_t*>(cb_u32.data_ptr()), cb_div_127,
+            qx_t.data_ptr<int32_t>(), xsc_t.data_ptr<float>(),
+            topk_ids.data_ptr<int32_t>(), nullptr,
+            gu_t.data_ptr(), M_gu, gu_tiles, num_blk_h, top_k
+        );
+    }
 
     // 3. Fused SwiGLU + FWHT_256 + INT8 (in registers!)
     v14_moe_swiglu_fwht256_i8_kernel<<<dim3(num_blk_i, slots), WARP_SIZE, 0, stream>>>(
@@ -432,15 +450,27 @@ torch::Tensor v14_moe_routed_forward(
 
     // 4. Fused Top-K Zero-Perm W_down GEMV + inline routing weight
     const int dn_tiles = H / WARP_M;
-    v14_moe_expert_gemv_kernel<false, true><<<dim3((dn_tiles + 1) / 2, slots), 64, 0, stream>>>(
-        reinterpret_cast<const uint2*>(dn_packed_w2.data_ptr()),
-        dn_blk_u2_off.data_ptr<int64_t>(), dn_blk_rates.data_ptr<uint8_t>(),
-        dn_blk_scales.data_ptr<int8_t>(), reinterpret_cast<const __half*>(dn_row_scale.data_ptr()),
-        reinterpret_cast<const uint32_t*>(cb_u32.data_ptr()), cb_div_127,
-        qz_t.data_ptr<int32_t>(), zsc_t.data_ptr<float>(),
-        topk_ids.data_ptr<int32_t>(), topk_weights.data_ptr<float>(),
-        yslots_t.data_ptr(), H, dn_tiles, num_blk_i, top_k
-    );
+    if (B > 1) {
+        v14_moe_expert_gemv_kernel<false, true, true><<<dim3((dn_tiles + 1) / 2, slots), 64, 0, stream>>>(
+            reinterpret_cast<const uint2*>(dn_packed_w2.data_ptr()),
+            dn_blk_u2_off.data_ptr<int64_t>(), dn_blk_rates.data_ptr<uint8_t>(),
+            dn_blk_scales.data_ptr<int8_t>(), reinterpret_cast<const __half*>(dn_row_scale.data_ptr()),
+            reinterpret_cast<const uint32_t*>(cb_u32.data_ptr()), cb_div_127,
+            qz_t.data_ptr<int32_t>(), zsc_t.data_ptr<float>(),
+            topk_ids.data_ptr<int32_t>(), topk_weights.data_ptr<float>(),
+            yslots_t.data_ptr(), H, dn_tiles, num_blk_i, top_k
+        );
+    } else {
+        v14_moe_expert_gemv_kernel<false, true, false><<<dim3((dn_tiles + 1) / 2, slots), 64, 0, stream>>>(
+            reinterpret_cast<const uint2*>(dn_packed_w2.data_ptr()),
+            dn_blk_u2_off.data_ptr<int64_t>(), dn_blk_rates.data_ptr<uint8_t>(),
+            dn_blk_scales.data_ptr<int8_t>(), reinterpret_cast<const __half*>(dn_row_scale.data_ptr()),
+            reinterpret_cast<const uint32_t*>(cb_u32.data_ptr()), cb_div_127,
+            qz_t.data_ptr<int32_t>(), zsc_t.data_ptr<float>(),
+            topk_ids.data_ptr<int32_t>(), topk_weights.data_ptr<float>(),
+            yslots_t.data_ptr(), H, dn_tiles, num_blk_i, top_k
+        );
+    }
 
     // 5. Deterministic Top-K reduction [B, top_k, H] -> [B, H] bf16
     v14_moe_reduce_topk_kernel<<<dim3((H + 255) / 256, B), 256, 0, stream>>>(
