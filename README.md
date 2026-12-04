@@ -145,8 +145,8 @@ Every number below is **exact live execution** on real NVIDIA CUDA GPUs (`L4` & 
 
 | Hardware | Mode | Step Latency | Live End-to-End Speed | Kernel Ceiling (`96–98%` Efficiency) |
 | :--- | :--- | :---: | :---: | :---: |
-| **NVIDIA L4 (24 GB, 72W)** | `V14EngineQwen4` `B=1` CUDA Graph | `18.45 ms` | **`52.9 tok/s`** | `54.2 tok/s` (`97.6%` efficiency) |
-| **NVIDIA L40S (48 GB)** | `V14EngineQwen4` `B=1` CUDA Graph | `9.76 ms` | **`98.6 tok/s`** | `102.5 tok/s` (`96.2%` efficiency) |
+| **NVIDIA L4 (24 GB, `300 GB/s`, 72W)** | `V14EngineQwen4` `B=1` CUDA Graph | `18.45 ms` | **`52.9 tok/s`** | `54.2 tok/s` (`97.6%` eff. — `~RTX 4060 Ti 16 GB` `288 GB/s`; **RTX 3060 12 GB** `360 GB/s` is `+20%` & **RTX 4070 12 GB** `504 GB/s` is `+68%` higher bandwidth!) |
+| **NVIDIA L40S (48 GB, `864 GB/s`)** | `V14EngineQwen4` `B=1` CUDA Graph | `9.76 ms` | **`98.6 tok/s`** | `102.5 tok/s` (`96.2%` eff. — `~RTX 4090` `1008 GB/s` class) |
 | **MoE Kernel Only (L40S Cold-L2)** | `qlut_v14_moe.cu` (`40L × 256E Top-8`) | **`2.33 ms`** | **`58.2 µs / layer`** | `38.0 dB` end-to-end SwiGLU SQNR |
 
 > [!NOTE]
