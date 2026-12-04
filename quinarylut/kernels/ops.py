@@ -14,6 +14,26 @@ _EXT_V12: Any = None
 _EXT_V12_DN: Any = None
 _EXT_V12_Q4: Any = None
 _EXT_V13_QTIP: Any = None
+_EXT_V14_ALT: Any = None
+_EXT_V14_RT: Any = None
+_EXT_V14_MOE: Any = None
+
+
+def _try_load_cached_so(build_dir: str | None, name: str) -> Any | None:
+    """Fast-load already-compiled .so from persistent /vol cache without triggering ninja mtime rebuilds."""
+    if not build_dir:
+        return None
+    so_path = Path(build_dir) / f"{name}.so"
+    if not so_path.exists():
+        return None
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(name, str(so_path))
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def ratio_to_int_params(ratio: float) -> tuple[int, int, float]:
@@ -316,8 +336,14 @@ def load_v12_deltanet_ext() -> Any:
         bd.mkdir(parents=True, exist_ok=True)
         build_dir = str(bd)
 
+    ext_name = f"quinarylut_v12_dn2_{sm_tag}"
+    cached = _try_load_cached_so(build_dir, ext_name)
+    if cached is not None:
+        _EXT_V12_DN = cached
+        return _EXT_V12_DN
+
     _EXT_V12_DN = load(
-        name=f"quinarylut_v12_dn2_{sm_tag}",
+        name=ext_name,
         sources=[str(src_path)],
         extra_cuda_cflags=["-O3", "--use_fast_math", "-lineinfo"],
         build_directory=build_dir,
@@ -367,8 +393,14 @@ def load_v12_q4_ext() -> Any:
         bd.mkdir(parents=True, exist_ok=True)
         build_dir = str(bd)
 
+    ext_name = f"quinarylut_v12_q4_2_{sm_tag}"
+    cached = _try_load_cached_so(build_dir, ext_name)
+    if cached is not None:
+        _EXT_V12_Q4 = cached
+        return _EXT_V12_Q4
+
     _EXT_V12_Q4 = load(
-        name=f"quinarylut_v12_q4_2_{sm_tag}",
+        name=ext_name,
         sources=[str(src_path)],
         extra_cuda_cflags=["-O3", "--use_fast_math", "-lineinfo"],
         build_directory=build_dir,
@@ -437,4 +469,365 @@ def v13_qtip_gk64_gemv(
 ) -> torch.Tensor:
     return load_v13_qtip_ext().v13_qtip_gk64_forward(
         x.contiguous(), packed_w, scales_u8, row_scale, cb_u32, float(cb_scale), bias, int(M_orig), int(K_orig), bool(reuse_last_x),
+    )
+
+
+def load_v14_alt_ext() -> Any:
+    global _EXT_V14_ALT
+    if _EXT_V14_ALT is not None:
+        return _EXT_V14_ALT
+    import os
+    from torch.utils.cpp_extension import load
+
+    major, minor = torch.cuda.get_device_capability()
+    sm_tag = f"sm{major}{minor}"
+    os.environ["TORCH_CUDA_ARCH_LIST"] = f"{major}.{minor}"
+
+    src_path = Path(__file__).resolve().parent / "csrc" / "qlut_v14_alt.cu"
+    build_dir: str | None = None
+    if Path("/vol").exists():
+        bd = Path(f"/vol/torch_ext_cache/qlut_v14_alt8_{sm_tag}")
+        bd.mkdir(parents=True, exist_ok=True)
+        build_dir = str(bd)
+
+    ext_name = f"quinarylut_v14_alt8_{sm_tag}"
+    cached = _try_load_cached_so(build_dir, ext_name)
+    if cached is not None:
+        _EXT_V14_ALT = cached
+        return _EXT_V14_ALT
+
+    _EXT_V14_ALT = load(
+        name=ext_name,
+        sources=[str(src_path)],
+        extra_cuda_cflags=["-O3", "--use_fast_math", "-lineinfo"],
+        build_directory=build_dir,
+        verbose=False,
+    )
+    return _EXT_V14_ALT
+
+
+def pack_v14_alt_block(syms_u8: torch.Tensor, rate_q: int) -> torch.Tensor:
+    """Pack [M, 128] uint8 alternating-pair symbols for one 256-col block into [num_tiles, rate_q, 32, 2] int32 (= uint2)."""
+    M, n_pairs = syms_u8.shape
+    assert n_pairs == 128, f"Expected 128 pairs (256 cols), got {n_pairs}"
+    M_pad = ((M + 31) // 32) * 32
+    dev = syms_u8.device
+    if M_pad > M:
+        s = torch.zeros((M_pad, 128), dtype=torch.int64, device=dev)
+        s[:M] = syms_u8.to(torch.int64)
+    else:
+        s = syms_u8.to(torch.int64)
+
+    s0 = rate_q // 2
+    s1 = rate_q - s0
+    m0 = (1 << s0) - 1
+    m1 = (1 << s1) - 1
+    quads = (s[:, 0::2] & m0) | ((s[:, 1::2] & m1) << s0)  # [M_pad, 64]
+
+    n_u32 = 2 * rate_q
+    words = torch.zeros((M_pad, n_u32), dtype=torch.int64, device=dev)
+    for q in range(64):
+        bp = q * rate_q
+        wi = bp >> 5
+        bo = bp & 31
+        qv = quads[:, q]
+        words[:, wi] |= (qv << bo) & 0xFFFFFFFF
+        if bo + rate_q > 32:
+            words[:, wi + 1] |= (qv >> (32 - bo)) & 0xFFFFFFFF
+
+    num_tiles = M_pad // 32
+    packed = words.to(torch.uint32).view(num_tiles, 32, rate_q, 2).permute(0, 2, 1, 3).contiguous()
+    return packed.view(torch.int32)  # [num_tiles, rate_q, 32, 2] int32 (exact uint2 layout!)
+
+
+def pack_v14_alt_matrix(
+    blk_syms: list[torch.Tensor],
+    blk_rates: list[int],
+    scales_f32: torch.Tensor,
+    cb_scale: float,
+    *,
+    i8_scales: bool = True,
+) -> dict[str, Any]:
+    """Pack an entire multi-rate matrix for v14_alt_trellis_gemv."""
+    M, n_blk = scales_f32.shape
+    M_pad = ((M + 31) // 32) * 32
+    dev = scales_f32.device
+    num_tiles = M_pad // 32
+
+    chunks = []
+    offs = []
+    cur_u2 = 0
+    for b in range(n_blk):
+        rq = int(blk_rates[b])
+        offs.append(cur_u2)
+        p = pack_v14_alt_block(blk_syms[b], rq)
+        chunks.append(p.reshape(-1, 2))
+        cur_u2 += num_tiles * rq * 32
+
+    packed_w2 = torch.cat(chunks, dim=0).contiguous()  # [total_u2, 2] int32 == uint2[total_u2]
+    blk_u2_off = torch.tensor(offs, dtype=torch.int64, device=dev)
+    blk_rates_t = torch.tensor(blk_rates, dtype=torch.uint8, device=dev)
+
+    sc_pad = torch.zeros((n_blk, M_pad), dtype=torch.float32, device=dev)
+    sc_pad[:, :M] = scales_f32.t()
+    if i8_scales:
+        row_max = scales_f32.abs().amax(dim=1).clamp_min(1e-7)  # [M]
+        q_i8 = torch.round((sc_pad[:, :M] / row_max.unsqueeze(0)).clamp(-1.0, 1.0) * 127.0).to(torch.int8)
+        sc_i8 = torch.zeros((n_blk, M_pad), dtype=torch.int8, device=dev)
+        sc_i8[:, :M] = q_i8
+        # Keep raw row_max in fp16 (avoids fp16 subnormal underflow!); kernel multiplies by (cb_scale / 127.0) in fp32!
+        row_scale_f16 = row_max.to(torch.float16).contiguous()
+        blk_scales = sc_i8.contiguous()
+    else:
+        blk_scales = sc_pad.to(torch.float16).contiguous()
+        row_scale_f16 = None
+
+    return {
+        "packed_w2": packed_w2,
+        "blk_u2_off": blk_u2_off,
+        "blk_rates": blk_rates_t,
+        "blk_scales": blk_scales,
+        "row_scale": row_scale_f16,
+    }
+
+
+def v14_alt_trellis_gemv(
+    x: torch.Tensor,
+    packed_w2: torch.Tensor,
+    blk_u2_off: torch.Tensor,
+    blk_rates: torch.Tensor,
+    blk_scales: torch.Tensor,
+    cb_u32: torch.Tensor,
+    cb_scale: float,
+    *,
+    col_perm: torch.Tensor | None = None,
+    row_scale: torch.Tensor | None = None,
+    bias: torch.Tensor | None = None,
+    M_orig: int,
+    K_orig: int,
+    reuse_last_x: bool = False,
+) -> torch.Tensor:
+    return load_v14_alt_ext().v14_alt_trellis_gemv(
+        x.contiguous(), col_perm, packed_w2, blk_u2_off, blk_rates, blk_scales,
+        row_scale, cb_u32, float(cb_scale), bias, int(M_orig), int(K_orig), bool(reuse_last_x),
+    )
+
+
+def load_v14_runtime_ext() -> Any:
+    global _EXT_V14_RT
+    if _EXT_V14_RT is not None:
+        return _EXT_V14_RT
+    import os
+    from torch.utils.cpp_extension import load
+
+    major, minor = torch.cuda.get_device_capability()
+    sm_tag = f"sm{major}{minor}"
+    os.environ["TORCH_CUDA_ARCH_LIST"] = f"{major}.{minor}"
+
+    src_path = Path(__file__).resolve().parent / "csrc" / "qlut_v14_runtime.cu"
+    build_dir: str | None = None
+    if Path("/vol").exists():
+        bd = Path(f"/vol/torch_ext_cache/qlut_v14_rt4_{sm_tag}")
+        bd.mkdir(parents=True, exist_ok=True)
+        build_dir = str(bd)
+
+    ext_name = f"quinarylut_v14_rt4_{sm_tag}"
+    cached = _try_load_cached_so(build_dir, ext_name)
+    if cached is not None:
+        _EXT_V14_RT = cached
+        return _EXT_V14_RT
+
+    _EXT_V14_RT = load(
+        name=ext_name,
+        sources=[str(src_path)],
+        extra_cuda_cflags=["-O3", "--use_fast_math", "-lineinfo"],
+        build_directory=build_dir,
+        verbose=False,
+    )
+    return _EXT_V14_RT
+
+
+def v14_deltanet_step_trace(
+    qkv_in: torch.Tensor, z_in: torch.Tensor, a_in: torch.Tensor, b_in: torch.Tensor,
+    conv_state: torch.Tensor, conv_w: torch.Tensor,
+    A_log: torch.Tensor, dt_bias: torch.Tensor,
+    rec_state: torch.Tensor, norm_w: torch.Tensor,
+    *,
+    conv_backup_layer: torch.Tensor | None = None,
+    conv_hist_layer: torch.Tensor | None = None,
+    rb_k_layer: torch.Tensor | None = None,
+    rb_delta_layer: torch.Tensor | None = None,
+    rb_decay_layer: torch.Tensor | None = None,
+    rb_fb_states: torch.Tensor | None = None,
+    rb_fb_slot_layer: torch.Tensor | None = None,
+    rb_fb_counter: torch.Tensor | None = None,
+    reset_fb_counter: bool = False,
+    num_k_heads: int = 16, num_v_heads: int = 48, eps: float = 1e-6,
+    use_sigmoid_gate: bool = False,
+) -> torch.Tensor:
+    return load_v14_runtime_ext().v14_deltanet_step_trace(
+        qkv_in.contiguous(), z_in.contiguous(), a_in.contiguous(), b_in.contiguous(),
+        conv_state, conv_w.contiguous(), A_log.contiguous(), dt_bias.contiguous(),
+        rec_state, norm_w.contiguous(),
+        conv_backup_layer, conv_hist_layer, rb_k_layer, rb_delta_layer, rb_decay_layer,
+        rb_fb_states, rb_fb_slot_layer, rb_fb_counter, bool(reset_fb_counter),
+        int(num_k_heads), int(num_v_heads), float(eps), bool(use_sigmoid_gate),
+    )
+
+
+def v14_deltanet_rollback_all(
+    conv_states: torch.Tensor,
+    conv_backup: torch.Tensor,
+    conv_hist: torch.Tensor,
+    rec_states: torch.Tensor,
+    rb_k: torch.Tensor,
+    rb_delta: torch.Tensor,
+    rb_decay: torch.Tensor,
+    rb_fb_states: torch.Tensor,
+    rb_fb_slot: torch.Tensor,
+    *,
+    T_total: int,
+    T_acc: int,
+) -> None:
+    load_v14_runtime_ext().v14_deltanet_rollback_all(
+        conv_states, conv_backup, conv_hist, rec_states,
+        rb_k, rb_delta, rb_decay, rb_fb_states, rb_fb_slot,
+        int(T_total), int(T_acc),
+    )
+
+
+def v14_kv_hadamard_q4_write(
+    k_in: torch.Tensor, v_in: torch.Tensor, pos_ids: torch.Tensor,
+    k_q4: torch.Tensor, k_sc: torch.Tensor, v_q4: torch.Tensor, v_sc: torch.Tensor,
+) -> None:
+    load_v14_runtime_ext().v14_kv_hadamard_q4_write(
+        k_in.contiguous(), v_in.contiguous(), pos_ids.contiguous(),
+        k_q4, k_sc, v_q4, v_sc,
+    )
+
+
+def v14_gqa_q4_decode(
+    q_in: torch.Tensor, gate_in: torch.Tensor,
+    k_q4: torch.Tensor, k_sc: torch.Tensor,
+    v_q4: torch.Tensor, v_sc: torch.Tensor,
+    pos_ids: torch.Tensor, *, sm_scale: float = 0.0625,
+) -> torch.Tensor:
+    return load_v14_runtime_ext().v14_gqa_q4_decode_forward(
+        q_in.contiguous(), gate_in.contiguous(), k_q4, k_sc, v_q4, v_sc, pos_ids.contiguous(), float(sm_scale),
+    )
+
+
+def v14_uva_embed_lookup(tok_ids: torch.Tensor, embed_w: torch.Tensor) -> torch.Tensor:
+    return load_v14_runtime_ext().v14_uva_embed_lookup(tok_ids.contiguous(), embed_w)
+
+
+def load_v14_moe_ext() -> Any:
+    global _EXT_V14_MOE
+    if _EXT_V14_MOE is not None:
+        return _EXT_V14_MOE
+    import os
+    from torch.utils.cpp_extension import load
+
+    major, minor = torch.cuda.get_device_capability()
+    sm_tag = f"sm{major}{minor}"
+    os.environ["TORCH_CUDA_ARCH_LIST"] = f"{major}.{minor}"
+
+    src_path = Path(__file__).resolve().parent / "csrc" / "qlut_v14_moe.cu"
+    build_dir: str | None = None
+    if Path("/vol").exists():
+        bd = Path(f"/vol/torch_ext_cache/qlut_v14_moe1_{sm_tag}")
+        bd.mkdir(parents=True, exist_ok=True)
+        build_dir = str(bd)
+
+    ext_name = f"quinarylut_v14_moe1_{sm_tag}"
+    cached = _try_load_cached_so(build_dir, ext_name)
+    if cached is not None:
+        _EXT_V14_MOE = cached
+        return _EXT_V14_MOE
+
+    _EXT_V14_MOE = load(
+        name=ext_name,
+        sources=[str(src_path)],
+        extra_cuda_cflags=["-O3", "--use_fast_math", "-lineinfo"],
+        build_directory=build_dir,
+        verbose=False,
+    )
+    return _EXT_V14_MOE
+
+
+def pack_v14_moe_experts(
+    syms_u8: torch.Tensor,      # [E, n_blk, M, 128] uint8
+    blk_rates: torch.Tensor,    # [E, n_blk] uint8 (values in 6..12)
+    scales_f32: torch.Tensor,   # [E, M, n_blk] float32
+) -> dict[str, torch.Tensor]:
+    """Vectorized GPU packer for E MoE experts -> flat uint2 layout for v14_moe_routed_forward."""
+    E, n_blk, M, n_pairs = syms_u8.shape
+    assert M % 32 == 0 and n_pairs == 128, f"Expected M%32==0 and 128 pairs, got {M}, {n_pairs}"
+    dev = syms_u8.device
+    num_tiles = M // 32
+    rates_i64 = blk_rates.to(torch.int64).reshape(-1)  # [E * n_blk]
+    u2_per_blk = rates_i64 * (num_tiles * 32)
+    tot_u2 = int(u2_per_blk.sum().item())
+    offs_flat = torch.zeros_like(u2_per_blk)
+    if u2_per_blk.numel() > 1:
+        offs_flat[1:] = torch.cumsum(u2_per_blk[:-1], dim=0)
+
+    packed_w2 = torch.empty((tot_u2, 2), dtype=torch.int32, device=dev)
+    syms_flat = syms_u8.reshape(E * n_blk, M, 128)
+    for rq in range(6, 13):
+        idx = torch.nonzero(rates_i64 == rq, as_tuple=False).squeeze(-1)
+        if idx.numel() == 0:
+            continue
+        n_sel = int(idx.numel())
+        p_all = pack_v14_alt_block(syms_flat.index_select(0, idx).reshape(n_sel * M, 128), rq)
+        blk_len = num_tiles * rq * 32
+        p_all = p_all.reshape(n_sel, blk_len, 2)
+        starts = offs_flat.index_select(0, idx).unsqueeze(1)  # [n_sel, 1]
+        dst_idx = (starts + torch.arange(blk_len, device=dev, dtype=torch.int64).unsqueeze(0)).reshape(-1)
+        packed_w2.index_copy_(0, dst_idx, p_all.reshape(-1, 2))
+
+    row_max = scales_f32.abs().amax(dim=2).clamp_min(1e-7)  # [E, M]
+    row_scale = row_max.to(torch.float16).contiguous()
+    blk_scales = (
+        torch.round((scales_f32 / row_max.unsqueeze(2)).clamp(-1.0, 1.0) * 127.0)
+        .to(torch.int8)
+        .permute(0, 2, 1)
+        .contiguous()
+    )  # [E, n_blk, M]
+    return {
+        "packed_w2": packed_w2.contiguous(),
+        "blk_u2_off": offs_flat.reshape(E, n_blk).contiguous(),
+        "blk_rates": blk_rates.to(torch.uint8).contiguous(),
+        "blk_scales": blk_scales,
+        "row_scale": row_scale,
+    }
+
+
+def v14_moe_routed_forward(
+    x: torch.Tensor,
+    topk_ids: torch.Tensor,
+    topk_weights: torch.Tensor,
+    gu_packed_w2: torch.Tensor,
+    gu_blk_u2_off: torch.Tensor,
+    gu_blk_rates: torch.Tensor,
+    gu_blk_scales: torch.Tensor,
+    gu_row_scale: torch.Tensor,
+    dn_packed_w2: torch.Tensor,
+    dn_blk_u2_off: torch.Tensor,
+    dn_blk_rates: torch.Tensor,
+    dn_blk_scales: torch.Tensor,
+    dn_row_scale: torch.Tensor,
+    cb_u32: torch.Tensor,
+    cb_scale: float,
+    *,
+    col_perm: torch.Tensor | None = None,
+) -> torch.Tensor:
+    return load_v14_moe_ext().v14_moe_routed_forward(
+        x.contiguous(),
+        topk_ids.to(torch.int32).contiguous(),
+        topk_weights.to(torch.float32).contiguous(),
+        col_perm,
+        gu_packed_w2, gu_blk_u2_off, gu_blk_rates, gu_blk_scales, gu_row_scale,
+        dn_packed_w2, dn_blk_u2_off, dn_blk_rates, dn_blk_scales, dn_row_scale,
+        cb_u32, float(cb_scale),
     )

@@ -70,6 +70,42 @@ cuda_image = (
     )
 )
 
+qwen4_image = (
+    modal.Image.from_registry("nvidia/cuda:12.6.3-devel-ubuntu22.04", add_python="3.12")
+    .apt_install("ninja-build", "build-essential", "git")
+    .pip_install(
+        "torch==2.6.0",
+        index_url="https://download.pytorch.org/whl/cu126",
+    )
+    .pip_install(
+        "git+https://github.com/huggingface/transformers.git",
+        "accelerate>=1.4.0",
+        "safetensors>=0.4.5",
+        "datasets>=3.3.0",
+        "huggingface_hub>=0.29.0",
+        "hf-transfer>=0.1.9",
+        "hf-xet>=1.0.0",
+        "numpy>=1.26.0",
+        "ninja>=1.11.1",
+    )
+    .pip_install("tiktoken", "xgrammar", "einops")
+    .env(
+        {
+            "HF_HUB_ENABLE_HF_TRANSFER": "1",
+            "HF_HOME": HF_CACHE_DIR,
+            "HF_DATASETS_CACHE": HF_CACHE_DIR,
+            "CUDA_HOME": "/usr/local/cuda",
+            "TORCH_CUDA_ARCH_LIST": "8.0;8.9;9.0",
+            "TOKENIZERS_PARALLELISM": "false",
+        }
+    )
+    .add_local_python_source("quinarylut")
+    .add_local_dir(
+        Path(__file__).resolve().parent / "kernels" / "csrc",
+        remote_path="/root/quinarylut/kernels/csrc",
+    )
+)
+
 
 def _record_spend(task: str, gpu: str, seconds: float) -> dict[str, Any]:
     rate = GPU_USD_PER_SEC.get(gpu, 0.0)
