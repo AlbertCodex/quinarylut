@@ -213,11 +213,39 @@ huggingface-cli download albert1041/Qwen4-35B-A3B-QuinaryLUT-v15 --local-dir ./q
 huggingface-cli download albert1041/Qwen3.8-27B-QuinaryLUT-v13 --local-dir ./qwen38-27b-v13
 ```
 
-### 3. CPU RAM Modes (`ple_mode`) for Consumer PCs
-Pass `ple_mode` to `V145EngineQwen4`:
-- **`ple_mode="mmap"` (Recommended for 16–32 GB RAM PCs):** Zero-copy `safetensors` memory-mapped 20.5B Layer-1 PLE (`0.00 GiB` resident process RAM, `0.01s` warm load, exact BF16!).
-- **`ple_mode="int8"` (For 32 GB RAM PCs without fast NVMe):** `19.3 GiB` RAM-resident INT8 PLE.
-- **`ple_mode="bf16"` (For 64+ GB RAM workstations):** Full `38.15 GiB` RAM-resident BF16 PLE.
+### 3. Low-RAM Consumer PC Guide: Running 57B `Qwen4-35B-A3B` on **16 GB RAM + 12 GB GPU** (SSD-Backed Engram / PLE!)
+
+`Qwen4-35B-A3B` stores a massive **20.5B (`38.15 GiB` BF16) Layer-1 PLE / Engram N-gram table** (`160M` rows × `128` BF16). Loading it naively requires 64 GB of system RAM. **`QuinaryLUT v14.6` & `v15.0-experimental` solve this out of the box** — keeping **0.00 MiB of PLE/Engram in GPU VRAM** and letting you run on as little as **16 GB system RAM + NVMe SSD** (even leaner than 18 GB RAM `Q3` SSD-offload setups!):
+
+| Consumer Hardware Target | Engine Flags (`V145EngineQwen4`) | Active GPU VRAM (`36K` KV + `EAGLE-3`) | Required CPU RAM (Process) | PLE/Engram Fidelity & Startup |
+| :--- | :--- | :---: | :---: | :--- |
+| **12 GB GPU + 16 GB RAM + NVMe SSD** *(e.g. RTX 3060 / 4070)* | `ple_mode="mmap"` *(Recommended!)* | **`11.07 GiB`** (`v14.6` Stable)<br>**`7.53 GiB`** (`v15-exp`, fits 8 GB!) | **`~1.5–2.5 GiB`**<br>*(`0.95 GiB` UVA embed + `0.00 GiB` resident PLE; OS caches hot 4 KB SSD pages!)* | **Exact BF16**, **`0.01s`** warm load (`~5s` cold), `4 KB/tok` NVMe read -> full **`327–416 tok/s`** L40S / **`152–182 tok/s`** L4! |
+| **16 GB GPU + 16 GB RAM + NVMe SSD** *(e.g. RTX 4060 Ti / 5060 Ti)* | `ple_mode="mmap", embed_on_gpu=True` | **`12.02 GiB`** (`v14.6` Stable)<br>**`8.48 GiB`** (`v15-exp`) | **`~0.6–1.5 GiB`**<br>*(Moves `0.95 GiB` `embed_tokens` onto GPU -> ultra-low RAM!)* | **Exact BF16**, fastest possible RAM footprint on 16 GB laptops/desktops |
+| **12 GB GPU + 32 GB RAM (SATA SSD / HDD)** | `ple_mode="int8"` | **`11.07 GiB`** (`v14.6`) / **`7.53 GiB`** (`v15-exp`) | **`~21 GiB`**<br>*(`19.3 GiB` INT8 PLE + `0.95 GiB` UVA embed)* | Quantized INT8 PLE in RAM -> **zero disk I/O** during generation! |
+| **12–24 GB GPU + 64+ GB RAM Workstation** | `ple_mode="bf16"` | **`11.07 GiB`** (`v14.6`) / **`7.53 GiB`** (`v15-exp`) | **`~40 GiB`**<br>*(`38.15 GiB` BF16 PLE + `0.95 GiB` UVA embed)* | **Exact BF16** fully resident in RAM (`~15 µs/tok` direct `uint16` memcpy) |
+
+> **Extra Memory-Saving Tips for Tight GPUs (`8–12 GB`):**
+> - **Need max context length (`128K–230K`) on a 12 GB GPU?** Pass `load_native_mtp=False` to reclaim **`485 MiB` VRAM** (`v14.6`: `11.07 -> 10.59 GiB`, freeing room for `~85,000` extra `GC-FWHT-Q4` KV tokens at `5.08 KB/tok`!).
+> - **Zero-copy `mmap` Engram tip:** Keep the base `Qwen/Qwen4-35B-A3B` directory on a local **NVMe SSD** (not a network mount or spinning HDD). Because each token only reads `16 × 256 B = 4 KB` from the `160M`-row Engram table, Linux/Windows OS page cache absorbs frequent n-grams automatically with zero manual tuning.
+> - **Minimal copy-paste launcher (`12 GB GPU + 16 GB RAM + NVMe SSD`):**
+>   ```python
+>   from quinarylut.runtime.engine_qwen4_35b_v145 import V145EngineQwen4
+>
+>   eng = V145EngineQwen4(
+>       model_dir="./Qwen4-35B-A3B",          # Base model folder on NVMe SSD (streams PLE via mmap!)
+>       ckpt_dir="./qwen4-35b-v14",           # Or "./qwen4-35b-v15" (auto-detected!)
+>       max_seq_len=36864,                    # 11.07 GiB (v14.6) / 7.53 GiB (v15-exp)
+>       use_q4_kv=True,
+>       use_gc_fwht_kv=True,                  # Zero-bit analytical Lloyd-Max Q4-KV debiasing
+>       load_native_mtp=True,                 # Set False to save 485 MiB VRAM
+>       eagle3_adapter_path="auto",           # Auto-loads eagle3_mtp_v146.pt (5.43 MiB)
+>       ple_mode="mmap",                      # 0.00 GiB resident RAM! ("int8" for 32 GB RAM, "bf16" for 64+ GB)
+>   )
+>   eng.capture_mtp_graphs(draft_k=3)
+>   ids = eng.tokenizer.apply_chat_template([{"role": "user", "content": "Explain MVCC in Rust."}], tokenize=True, add_generation_prompt=True)
+>   out_ids, _, stats = eng.generate_mtp_graphed(ids, max_new_tokens=512, draft_k=3, reset=True)
+>   print(f"{stats['tok_s']:.1f} tok/s |", eng.tokenizer.decode(out_ids, skip_special_tokens=True))
+>   ```
 
 ---
 
