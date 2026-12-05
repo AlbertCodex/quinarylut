@@ -37,24 +37,46 @@ __device__ __forceinline__ uint4 ldg_cs_u4(const uint4* ptr) {
     return r;
 }
 
-__device__ __forceinline__ float dot4_i8_bf16(uint32_t w4, uint2 x4) {
+__device__ __forceinline__ void unpack4_i8(uint32_t w4, float wf[4]) {
+    wf[0] = static_cast<float>(static_cast<int8_t>(w4 & 0xFFu));
+    wf[1] = static_cast<float>(static_cast<int8_t>((w4 >> 8) & 0xFFu));
+    wf[2] = static_cast<float>(static_cast<int8_t>((w4 >> 16) & 0xFFu));
+    wf[3] = static_cast<float>(static_cast<int8_t>((w4 >> 24) & 0xFFu));
+}
+
+__device__ __forceinline__ void unpack16_i8(uint4 w16, float wf[16]) {
+    unpack4_i8(w16.x, wf + 0);
+    unpack4_i8(w16.y, wf + 4);
+    unpack4_i8(w16.z, wf + 8);
+    unpack4_i8(w16.w, wf + 12);
+}
+
+__device__ __forceinline__ float dot4_wf_bf16(const float wf[4], uint2 x4) {
     const __nv_bfloat162 x01 = *reinterpret_cast<const __nv_bfloat162*>(&x4.x);
     const __nv_bfloat162 x23 = *reinterpret_cast<const __nv_bfloat162*>(&x4.y);
     const float2 f01 = __bfloat1622float2(x01);
     const float2 f23 = __bfloat1622float2(x23);
-    const float w0 = static_cast<float>(static_cast<int8_t>(w4 & 0xFFu));
-    const float w1 = static_cast<float>(static_cast<int8_t>((w4 >> 8) & 0xFFu));
-    const float w2 = static_cast<float>(static_cast<int8_t>((w4 >> 16) & 0xFFu));
-    const float w3 = static_cast<float>(static_cast<int8_t>((w4 >> 24) & 0xFFu));
-    return fmaf(w3, f23.y, fmaf(w2, f23.x, fmaf(w1, f01.y, w0 * f01.x)));
+    return fmaf(wf[3], f23.y, fmaf(wf[2], f23.x, fmaf(wf[1], f01.y, wf[0] * f01.x)));
+}
+
+__device__ __forceinline__ float dot16_wf_bf16(const float wf[16], uint4 x_lo, uint4 x_hi) {
+    float a = dot4_wf_bf16(wf + 0, make_uint2(x_lo.x, x_lo.y));
+    a += dot4_wf_bf16(wf + 4, make_uint2(x_lo.z, x_lo.w));
+    a += dot4_wf_bf16(wf + 8, make_uint2(x_hi.x, x_hi.y));
+    a += dot4_wf_bf16(wf + 12, make_uint2(x_hi.z, x_hi.w));
+    return a;
+}
+
+__device__ __forceinline__ float dot4_i8_bf16(uint32_t w4, uint2 x4) {
+    float wf[4];
+    unpack4_i8(w4, wf);
+    return dot4_wf_bf16(wf, x4);
 }
 
 __device__ __forceinline__ float dot16_i8_bf16(uint4 w16, uint4 x_lo, uint4 x_hi) {
-    float a = dot4_i8_bf16(w16.x, make_uint2(x_lo.x, x_lo.y));
-    a += dot4_i8_bf16(w16.y, make_uint2(x_lo.z, x_lo.w));
-    a += dot4_i8_bf16(w16.z, make_uint2(x_hi.x, x_hi.y));
-    a += dot4_i8_bf16(w16.w, make_uint2(x_hi.z, x_hi.w));
-    return a;
+    float wf[16];
+    unpack16_i8(w16, wf);
+    return dot16_wf_bf16(wf, x_lo, x_hi);
 }
 
 static int get_sm_count_v145() {
@@ -71,6 +93,7 @@ static int get_sm_count_v145() {
 // Static scratch for split-K & small epilogue outputs (100% CUDA-Graph safe!)
 struct V145Scratch {
     torch::Tensor split_buf;
+    torch::Tensor router_logits;
     torch::Tensor kv_part_m, kv_part_l, kv_part_o;
     int dev_idx = -1;
 
@@ -80,6 +103,15 @@ struct V145Scratch {
         if (chg || !split_buf.defined() || split_buf.numel() < n_floats) {
             split_buf = torch::empty({std::max<int64_t>(n_floats, 1 << 20)},
                                      torch::TensorOptions().dtype(torch::kFloat32).device(dev));
+        }
+    }
+
+    void ensure_router(const torch::Device& dev, int B) {
+        bool chg = (dev_idx != dev.index());
+        dev_idx = dev.index();
+        int64_t need = static_cast<int64_t>(std::max(B, 16)) * 256;
+        if (chg || !router_logits.defined() || router_logits.numel() < need) {
+            router_logits = torch::empty({need}, torch::TensorOptions().dtype(torch::kFloat32).device(dev));
         }
     }
 
@@ -236,13 +268,15 @@ __global__ void v145_w8a16_gemv_kernel(
 
     for (int c = c_start + lane; c < c_end; c += WARP_SIZE) {
         const uint4 w16 = ldg_cs_u4(w_row + c);
+        float wf[16];
+        unpack16_i8(w16, wf);
         const int x_u4_off = c * 2;  // 16 bf16 = 2 uint4!
         #pragma unroll
         for (int bi = 0; bi < BATCH; ++bi) {
             const uint4* xb = x_base + static_cast<int64_t>(bi) * x_row_u4 + x_u4_off;
             const uint4 x_lo = __ldg(xb);
             const uint4 x_hi = __ldg(xb + 1);
-            acc[bi] += dot16_i8_bf16(w16, x_lo, x_hi);
+            acc[bi] += dot16_wf_bf16(wf, x_lo, x_hi);
         }
     }
 
@@ -323,15 +357,16 @@ static void dispatch_w8a16_gemv_core(
         else if (b_sz == 6) run(std::integral_constant<int, 6>{});
         else if (b_sz == 8) run(std::integral_constant<int, 8>{});
         else if (b_sz == 12) run(std::integral_constant<int, 12>{});
+        else if (b_sz == 16) run(std::integral_constant<int, 16>{});
     };
 
-    if (B == 1 || B == 2 || B == 3 || B == 4 || B == 5 || B == 6 || B == 8 || B == 12) {
+    if (B == 1 || B == 2 || B == 3 || B == 4 || B == 5 || B == 6 || B == 8 || B == 12 || B == 16) {
         launch_one(0, B);
     } else {
         int bo = 0;
         while (bo < B) {
             int rem = B - bo;
-            int step = (rem >= 8) ? 8 : ((rem >= 4) ? 4 : ((rem >= 2) ? 2 : 1));
+            int step = (rem >= 16) ? 16 : ((rem >= 8) ? 8 : ((rem >= 4) ? 4 : ((rem >= 2) ? 2 : 1)));
             launch_one(bo, step);
             bo += step;
         }
@@ -455,14 +490,17 @@ __global__ void v145_hc_up_mix_w8_kernel(
     const uint4* w_ptr = reinterpret_cast<const uint4*>(w_up_i8 + (static_cast<int64_t>(d) * 4 + c) * 256);
     const uint4 w0 = ldg_cs_u4(w_ptr + sub * 2);
     const uint4 w1 = ldg_cs_u4(w_ptr + sub * 2 + 1);
+    float wf0[16], wf1[16];
+    unpack16_i8(w0, wf0);
+    unpack16_i8(w1, wf1);
     const float sc = __half2float(__ldg(w_up_sc + d * 4 + c));
 
     const int x_u4_base = sub * 4;  // 32 bf16 = 4 uint4!
     float acc[BATCH];
     #pragma unroll
     for (int bi = 0; bi < BATCH; ++bi) {
-        float a = dot16_i8_bf16(w0, s_mix[bi][x_u4_base], s_mix[bi][x_u4_base + 1]);
-        a += dot16_i8_bf16(w1, s_mix[bi][x_u4_base + 2], s_mix[bi][x_u4_base + 3]);
+        float a = dot16_wf_bf16(wf0, s_mix[bi][x_u4_base], s_mix[bi][x_u4_base + 1]);
+        a += dot16_wf_bf16(wf1, s_mix[bi][x_u4_base + 2], s_mix[bi][x_u4_base + 3]);
         // Reduce within 8-lane sub-warp (stream c)
         a += __shfl_xor_sync(0xffffffffu, a, 4);
         a += __shfl_xor_sync(0xffffffffu, a, 2);
@@ -523,15 +561,16 @@ torch::Tensor v145_hc_up_mix_w8(
         else if (bs == 6) run(std::integral_constant<int, 6>{});
         else if (bs == 8) run(std::integral_constant<int, 8>{});
         else if (bs == 12) run(std::integral_constant<int, 12>{});
+        else if (bs == 16) run(std::integral_constant<int, 16>{});
     };
 
-    if (B == 1 || B == 2 || B == 3 || B == 4 || B == 5 || B == 6 || B == 8 || B == 12) {
+    if (B == 1 || B == 2 || B == 3 || B == 4 || B == 5 || B == 6 || B == 8 || B == 12 || B == 16) {
         launch(0, B);
     } else {
         int bo = 0;
         while (bo < B) {
             int rem = B - bo;
-            int step = (rem >= 8) ? 8 : ((rem >= 4) ? 4 : ((rem >= 2) ? 2 : 1));
+            int step = (rem >= 16) ? 16 : ((rem >= 8) ? 8 : ((rem >= 4) ? 4 : ((rem >= 2) ? 2 : 1)));
             launch(bo, step);
             bo += step;
         }
@@ -699,117 +738,128 @@ torch::Tensor v145_shared_expert_w8_add(
 }
 
 // ============================================================================
-// 8. 1-LAUNCH FUSED TOP-8 MOE ROUTER (256x2048 BF16 GEMV + Softmax + Top-8!)
+// 8. 64-CTA B-COALESCED TOP-8 MOE ROUTER (Reads router_w ONCE across B=1..16!)
+//    10x-20x faster than 1-CTA router -> saves ~0.9-1.5 ms across 40 layers!
 // ============================================================================
-__global__ void v145_router_topk8_bf16_kernel(
-    const __nv_bfloat16* __restrict__ x,          // [B, 2048]
+template <int BATCH>
+__global__ void v145_router_gemv_256_kernel(
+    const __nv_bfloat16* __restrict__ x,          // [B_total, 2048]
     const __nv_bfloat16* __restrict__ router_w,   // [256, 2048]
+    float* __restrict__ logits_out,               // [B_total, 256]
+    int b_off
+) {
+    const int warp_id = threadIdx.x >> 5;
+    const int lane = threadIdx.x & 31;
+    const int e = blockIdx.x * 4 + warp_id;  // 64 CTAs x 4 warps = 256 experts!
+    if (e >= 256) return;
+
+    const uint4* w_row = reinterpret_cast<const uint4*>(router_w + static_cast<int64_t>(e) * 2048);
+    const uint4* x_base = reinterpret_cast<const uint4*>(x + static_cast<int64_t>(b_off) * 2048);
+    float acc[BATCH];
+    #pragma unroll
+    for (int bi = 0; bi < BATCH; ++bi) acc[bi] = 0.0f;
+
+    #pragma unroll
+    for (int blk = 0; blk < 8; ++blk) {
+        const int idx_u4 = blk * 32 + lane;
+        const uint4 wv = ldg_cs_u4(w_row + idx_u4);
+        const __nv_bfloat162* wp = reinterpret_cast<const __nv_bfloat162*>(&wv);
+        float2 wf0 = __bfloat1622float2(wp[0]);
+        float2 wf1 = __bfloat1622float2(wp[1]);
+        float2 wf2 = __bfloat1622float2(wp[2]);
+        float2 wf3 = __bfloat1622float2(wp[3]);
+        #pragma unroll
+        for (int bi = 0; bi < BATCH; ++bi) {
+            const uint4 xv = __ldg(x_base + static_cast<int64_t>(bi) * 256 + idx_u4);
+            const __nv_bfloat162* xp = reinterpret_cast<const __nv_bfloat162*>(&xv);
+            float2 xf0 = __bfloat1622float2(xp[0]);
+            float2 xf1 = __bfloat1622float2(xp[1]);
+            float2 xf2 = __bfloat1622float2(xp[2]);
+            float2 xf3 = __bfloat1622float2(xp[3]);
+            float a = acc[bi];
+            a = fmaf(wf0.x, xf0.x, a); a = fmaf(wf0.y, xf0.y, a);
+            a = fmaf(wf1.x, xf1.x, a); a = fmaf(wf1.y, xf1.y, a);
+            a = fmaf(wf2.x, xf2.x, a); a = fmaf(wf2.y, xf2.y, a);
+            a = fmaf(wf3.x, xf3.x, a); a = fmaf(wf3.y, xf3.y, a);
+            acc[bi] = a;
+        }
+    }
+    #pragma unroll
+    for (int bi = 0; bi < BATCH; ++bi) {
+        #pragma unroll
+        for (int mask = 16; mask >= 1; mask >>= 1) acc[bi] += __shfl_xor_sync(0xffffffffu, acc[bi], mask);
+        if (lane == 0) logits_out[static_cast<int64_t>(b_off + bi) * 256 + e] = acc[bi];
+    }
+}
+
+__global__ void v145_router_softmax_topk8_kernel(
+    const float* __restrict__ logits_in,          // [B, 256]
     int32_t* __restrict__ topk_ids,               // [B, 8]
     float* __restrict__ topk_w,                   // [B, 8]
     int norm_topk_prob
 ) {
     const int b = blockIdx.x;
-    const int tid = threadIdx.x;  // 0..255 (8 warps)
-    const int warp_id = tid >> 5;
-    const int lane = tid & 31;
+    const int lane = threadIdx.x;  // 0..31
+    const float* row = logits_in + static_cast<int64_t>(b) * 256;
 
-    __shared__ uint4 s_x[256];      // 256 * 8 bf16 = 2048 bf16 (4 KB)
-    __shared__ float s_logits[256]; // 1 KB
-
-    const uint4* x_src = reinterpret_cast<const uint4*>(x + static_cast<int64_t>(b) * 2048);
-    s_x[tid] = x_src[tid];
-    __syncthreads();
-
-    // 8 warps compute 256 experts (32 experts per warp, 1 expert per iter, 8 bf16/lane * 32 lanes = 256 cols/step!)
-    for (int e_step = 0; e_step < 32; ++e_step) {
-        const int e = warp_id * 32 + e_step;
-        const uint4* w_row = reinterpret_cast<const uint4*>(router_w + static_cast<int64_t>(e) * 2048);
-        float acc = 0.0f;
-        #pragma unroll
-        for (int blk = 0; blk < 8; ++blk) {
-            const int idx_u4 = blk * 32 + lane;
-            const uint4 wv = ldg_cs_u4(w_row + idx_u4);
-            const uint4 xv = s_x[idx_u4];
-            const __nv_bfloat162* wp = reinterpret_cast<const __nv_bfloat162*>(&wv);
-            const __nv_bfloat162* xp = reinterpret_cast<const __nv_bfloat162*>(&xv);
-            #pragma unroll
-            for (int j = 0; j < 4; ++j) {
-                float2 wf = __bfloat1622float2(wp[j]);
-                float2 xf = __bfloat1622float2(xp[j]);
-                acc = fmaf(wf.x, xf.x, acc);
-                acc = fmaf(wf.y, xf.y, acc);
-            }
-        }
-        #pragma unroll
-        for (int mask = 16; mask >= 1; mask >>= 1) acc += __shfl_xor_sync(0xffffffffu, acc, mask);
-        if (lane == 0) s_logits[e] = acc;
+    float v[8];
+    float lmax = -1e30f;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) {
+        v[i] = row[lane * 8 + i];
+        lmax = fmaxf(lmax, v[i]);
     }
-    __syncthreads();
+    #pragma unroll
+    for (int mask = 16; mask >= 1; mask >>= 1) lmax = fmaxf(lmax, __shfl_xor_sync(0xffffffffu, lmax, mask));
 
-    // Warp 0 computes exact fp32 softmax + Top-8 + norm + bf16 rounding!
-    if (warp_id == 0) {
-        float v[8];
-        float lmax = -1e30f;
+    float lsum = 0.0f;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) {
+        v[i] = expf(v[i] - lmax);
+        lsum += v[i];
+    }
+    #pragma unroll
+    for (int mask = 16; mask >= 1; mask >>= 1) lsum += __shfl_xor_sync(0xffffffffu, lsum, mask);
+    const float inv_sum = 1.0f / lsum;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) v[i] *= inv_sum;
+
+    float best_vals[8];
+    int best_ids[8];
+    float w_sum = 0.0f;
+    for (int k = 0; k < 8; ++k) {
+        float m_val = -1.0f;
+        int m_id = 1000;
         #pragma unroll
         for (int i = 0; i < 8; ++i) {
-            v[i] = s_logits[lane * 8 + i];
-            lmax = fmaxf(lmax, v[i]);
-        }
-        #pragma unroll
-        for (int mask = 16; mask >= 1; mask >>= 1) lmax = fmaxf(lmax, __shfl_xor_sync(0xffffffffu, lmax, mask));
-
-        float lsum = 0.0f;
-        #pragma unroll
-        for (int i = 0; i < 8; ++i) {
-            v[i] = expf(v[i] - lmax);
-            lsum += v[i];
-        }
-        #pragma unroll
-        for (int mask = 16; mask >= 1; mask >>= 1) lsum += __shfl_xor_sync(0xffffffffu, lsum, mask);
-        const float inv_sum = 1.0f / lsum;
-        #pragma unroll
-        for (int i = 0; i < 8; ++i) v[i] *= inv_sum;
-
-        float best_vals[8];
-        int best_ids[8];
-        float w_sum = 0.0f;
-        // 8-pass exact warp argmax (deterministic lowest-id tie-break!)
-        for (int k = 0; k < 8; ++k) {
-            float m_val = -1.0f;
-            int m_id = 1000;
-            #pragma unroll
-            for (int i = 0; i < 8; ++i) {
-                if (v[i] > m_val) {
-                    m_val = v[i];
-                    m_id = lane * 8 + i;
-                }
-            }
-            #pragma unroll
-            for (int mask = 16; mask >= 1; mask >>= 1) {
-                float ov = __shfl_xor_sync(0xffffffffu, m_val, mask);
-                int oi = __shfl_xor_sync(0xffffffffu, m_id, mask);
-                if (ov > m_val || (ov == m_val && oi < m_id)) {
-                    m_val = ov;
-                    m_id = oi;
-                }
-            }
-            best_vals[k] = m_val;
-            best_ids[k] = m_id;
-            w_sum += m_val;
-            // Mask out winning element in owning lane
-            if ((m_id >> 3) == lane) {
-                v[m_id & 7] = -2.0f;
+            if (v[i] > m_val) {
+                m_val = v[i];
+                m_id = lane * 8 + i;
             }
         }
-
-        if (lane < 8) {
-            float w_out = best_vals[lane];
-            if (norm_topk_prob) w_out /= fmaxf(w_sum, 1e-12f);
-            // Match HF router_scores bf16 cast!
-            w_out = to_f32(from_f32(w_out));
-            topk_ids[b * 8 + lane] = best_ids[lane];
-            topk_w[b * 8 + lane] = w_out;
+        #pragma unroll
+        for (int mask = 16; mask >= 1; mask >>= 1) {
+            float ov = __shfl_xor_sync(0xffffffffu, m_val, mask);
+            int oi = __shfl_xor_sync(0xffffffffu, m_id, mask);
+            if (ov > m_val || (ov == m_val && oi < m_id)) {
+                m_val = ov;
+                m_id = oi;
+            }
         }
+        best_vals[k] = m_val;
+        best_ids[k] = m_id;
+        w_sum += m_val;
+        if ((m_id >> 3) == lane) {
+            v[m_id & 7] = -2.0f;
+        }
+    }
+
+    if (lane < 8) {
+        float w_out = best_vals[lane];
+        if (norm_topk_prob) w_out /= fmaxf(w_sum, 1e-12f);
+        w_out = to_f32(from_f32(w_out));
+        topk_ids[b * 8 + lane] = best_ids[lane];
+        topk_w[b * 8 + lane] = w_out;
     }
 }
 
@@ -818,12 +868,41 @@ std::vector<torch::Tensor> v145_router_topk8_bf16(torch::Tensor x, torch::Tensor
     auto topk_ids = torch::empty({B, 8}, torch::TensorOptions().dtype(torch::kInt32).device(x.device()));
     auto topk_w = torch::empty({B, 8}, torch::TensorOptions().dtype(torch::kFloat32).device(x.device()));
     auto stream = at::cuda::getCurrentCUDAStream();
-    v145_router_topk8_bf16_kernel<<<B, 256, 0, stream>>>(
-        reinterpret_cast<const __nv_bfloat16*>(x.data_ptr()),
-        reinterpret_cast<const __nv_bfloat16*>(router_w.data_ptr()),
-        topk_ids.data_ptr<int32_t>(),
-        topk_w.data_ptr<float>(),
-        norm_topk_prob ? 1 : 0
+    g_sc.ensure_router(x.device(), B);
+    float* rlog = g_sc.router_logits.data_ptr<float>();
+
+    auto launch_r = [&](int bo, int bs) {
+        auto run = [&](auto tag_b) {
+            constexpr int BS = decltype(tag_b)::value;
+            v145_router_gemv_256_kernel<BS><<<64, 128, 0, stream>>>(
+                reinterpret_cast<const __nv_bfloat16*>(x.data_ptr()),
+                reinterpret_cast<const __nv_bfloat16*>(router_w.data_ptr()),
+                rlog, bo
+            );
+        };
+        if (bs == 1) run(std::integral_constant<int, 1>{});
+        else if (bs == 2) run(std::integral_constant<int, 2>{});
+        else if (bs == 3) run(std::integral_constant<int, 3>{});
+        else if (bs == 4) run(std::integral_constant<int, 4>{});
+        else if (bs == 5) run(std::integral_constant<int, 5>{});
+        else if (bs == 6) run(std::integral_constant<int, 6>{});
+        else if (bs == 8) run(std::integral_constant<int, 8>{});
+        else if (bs == 12) run(std::integral_constant<int, 12>{});
+        else if (bs == 16) run(std::integral_constant<int, 16>{});
+    };
+    if (B == 1 || B == 2 || B == 3 || B == 4 || B == 5 || B == 6 || B == 8 || B == 12 || B == 16) {
+        launch_r(0, B);
+    } else {
+        int bo = 0;
+        while (bo < B) {
+            int rem = B - bo;
+            int step = (rem >= 16) ? 16 : ((rem >= 8) ? 8 : ((rem >= 4) ? 4 : ((rem >= 2) ? 2 : 1)));
+            launch_r(bo, step);
+            bo += step;
+        }
+    }
+    v145_router_softmax_topk8_kernel<<<B, 32, 0, stream>>>(
+        rlog, topk_ids.data_ptr<int32_t>(), topk_w.data_ptr<float>(), norm_topk_prob ? 1 : 0
     );
     return {topk_ids, topk_w};
 }

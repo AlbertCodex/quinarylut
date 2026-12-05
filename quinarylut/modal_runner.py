@@ -30,6 +30,7 @@ GPU_USD_PER_SEC: dict[str, float] = {
     "A100-40GB": 0.000583,
     "A100-80GB": 0.000694,
     "H100": 0.001097,
+    "H200": 0.001261,
 }
 
 app = modal.App(APP_NAME)

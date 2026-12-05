@@ -1,0 +1,108 @@
+{
+  "arena_gib": 7.376,
+  "load_sec": 6.82,
+  "l40s_best_exact_tps": 303.8,
+  "l4_best_exact_tps": 151.6,
+  "l40s_vram_gib": 8.365,
+  "l4_vram_gib": 7.943,
+  "l40s_32k_tps": 195.8,
+  "l40s_128k_tps": 160.7,
+  "l4_32k_tps": 94.9,
+  "roofline_bytes_mb": 4490.0,
+  "roofline_t0_ms": 4.66,
+  "roofline_gpus": [
+    {
+      "gpu": "RTX 4060\n(272 GB/s)",
+      "tok_s": 139.8,
+      "kind": "roofline_calibrated"
+    },
+    {
+      "gpu": "L4 8GB Cls\n(300 GB/s)",
+      "tok_s": 150.8,
+      "kind": "measured"
+    },
+    {
+      "gpu": "RTX 4070\n(504 GB/s)",
+      "tok_s": 218.1,
+      "kind": "roofline_calibrated"
+    },
+    {
+      "gpu": "RTX 4070TiS\n(672 GB/s)",
+      "tok_s": 260.9,
+      "kind": "roofline_calibrated"
+    },
+    {
+      "gpu": "L40S\n(864 GB/s)",
+      "tok_s": 300.2,
+      "kind": "measured"
+    },
+    {
+      "gpu": "RTX 4090\n(1008 GB/s)",
+      "tok_s": 324.6,
+      "kind": "roofline_calibrated"
+    },
+    {
+      "gpu": "RTX 5090\n(1792 GB/s)",
+      "tok_s": 412.9,
+      "kind": "roofline_calibrated"
+    },
+    {
+      "gpu": "H200\n(4800 GB/s)",
+      "tok_s": 528.7,
+      "kind": "roofline_calibrated"
+    }
+  ],
+  "measured_speed_bars": [
+    {
+      "label": "L40S \u00b7 HumanEval-15 Avg\n(EAGLE-3 dk=3 + PLD, Exact)",
+      "val": 378.3,
+      "color": "#1E3A8A"
+    },
+    {
+      "label": "L40S \u00b7 3-Prompt Mixed Avg\n(EAGLE-3 dk=3 + PLD, Exact)",
+      "val": 303.8,
+      "color": "#2563EB"
+    },
+    {
+      "label": "L40S \u00b7 128K Repo Retrieval\n(XNOR-ASDC, 8/8 = 100%!)",
+      "val": 160.7,
+      "color": "#0EA5E9"
+    },
+    {
+      "label": "L4 (8 GB Class) \u00b7 Code Peak\n(EAGLE-3 dk=3, 0 CPU Offload)",
+      "val": 165.1,
+      "color": "#059669"
+    },
+    {
+      "label": "L4 (8 GB Class) \u00b7 Mixed Avg\n(EAGLE-3 dk=3, 7.94 GiB @ 64K)",
+      "val": 151.6,
+      "color": "#10B981"
+    },
+    {
+      "label": "L40S \u00b7 B=1 CUDA-Graph\n(No Speculation Baseline)",
+      "val": 134.4,
+      "color": "#64748B"
+    },
+    {
+      "label": "L4 (8 GB Class) \u00b7 B=1 Graph\n(No Speculation Baseline)",
+      "val": 72.1,
+      "color": "#94A3B8"
+    }
+  ],
+  "he_pct": 100.0,
+  "he_str": "15/15",
+  "ol6_greedy_pct": 83.3,
+  "aime_g_pct": 90.0,
+  "aime_g_str": "9/10",
+  "aime_cb_pct": 90.0,
+  "aime_cb_str": "9/10",
+  "mvcc_pct": 80.0,
+  "mvcc_str": "8/10 asserts",
+  "lcb_pct": 0.0,
+  "lcb_str": "0/4 full pass",
+  "stem_pct": 91.7,
+  "stem_str": "11/12",
+  "repo_32k_pct": 100.0,
+  "repo_128k_pct": 100.0,
+  "repo_128k_str": "8/8"
+}
