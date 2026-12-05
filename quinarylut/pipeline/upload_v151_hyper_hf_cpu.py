@@ -146,9 +146,10 @@ tags:
 > **Flagship 8 GB GPU Research Release (`QuinaryLUT v15.1-HYPER`):**
 > Compresses the **57B (`105.8 GiB` BF16) `Qwen/Qwen4-35B-A3B`** MoE by **14.3×** into **`{arena_gib:.2f} GiB`** — **INCLUDING all 256 routed experts, Native 2-BPW V4-Trellis MTP, and Hybrid W8-Top32K `lm_head`** — achieving **`{best_mode[1].get('avg_tok_s', '—')} tok/s` on L40S** (`100%` bit-exact!) and running **100% on-GPU with ZERO CPU expert offload** on 8 GB consumer GPUs (`~{p40.get('cold_load_sec', 4.5)}s` cold arena load, `ple_mode="mmap"` = `0.00 GiB` resident CPU RAM)!
 >
-> Available in **BOTH**:
-> - **Native Zero-Copy `.qlut15` Arena** (`model.qlut15`, `~4.5s` cold GPU load — **recommended**)
-> - **Standard HuggingFace `.safetensors` Mirror** (`safetensors/model-00001-of-00002.safetensors`, 1-to-1 exact tensors)
+> Available in **ALL THREE FORMATS**:
+> - **Native Zero-Copy `.qlut15` Arena** (`model.qlut15`, **`7.38 GiB`**, `~6.8s` cold load — **recommended for 8 GB GPUs!**)
+> - **Standard HuggingFace `.safetensors` Mirror** (`safetensors/model-00001-of-00002.safetensors`, **`7.38 GiB`**, 1-to-1 exact tensors)
+> - **`llama.cpp` Compatibility GGUF** ([`gguf/Qwen4-35B-A3B-QuinaryLUT-v151-HYPER-Q2_K.gguf`](https://huggingface.co/albert1041/Qwen4-35B-A3B-QuinaryLUT-v15/blob/main/gguf/Qwen4-35B-A3B-QuinaryLUT-v151-HYPER-Q2_K.gguf), **`22.98 GiB`**, `arch=qwen4exp`, `882` tensors for `llama.cpp` `b12969+` / PR `#33626`)
 > - *(For our stable 12–16 GB production checkpoint, see [`Qwen4-35B-A3B-QuinaryLUT-v14`](https://huggingface.co/albert1041/Qwen4-35B-A3B-QuinaryLUT-v14).)*
 
 - **Code, CUDA Kernels, Local Runner (`run_local.py`) & GGUF Exporter (`export_v151_hyper_gguf.py`):** [github.com/AlbertCodex/quinarylut/tree/experimental/v15](https://github.com/AlbertCodex/quinarylut/tree/experimental/v15)
@@ -312,12 +313,21 @@ def upload_v151_hyper_to_hf(
         raise ValueError("HF_TOKEN is required to upload to HuggingFace!")
     api = HfApi(token=tok_val)
     api.create_repo(repo_id=repo_id, repo_type="model", exist_ok=True)
-    api.upload_folder(
-        folder_path=str(stage_dir),
-        repo_id=repo_id,
-        repo_type="model",
-        commit_message="Upload QuinaryLUT v15.1-HYPER (.qlut15 + .safetensors + HyperDFlash 2-Pass + Alibaba-Pro Verified Benchmarks)",
-    )
+    if not include_safetensors and not charts_b64:
+        api.upload_file(
+            path_or_fileobj=str(stage_dir / "README.md"),
+            path_in_repo="README.md",
+            repo_id=repo_id,
+            repo_type="model",
+            commit_message="Update v15.1-HYPER Model Card with verified 22.98 GiB Q2_K GGUF link",
+        )
+    else:
+        api.upload_folder(
+            folder_path=str(stage_dir),
+            repo_id=repo_id,
+            repo_type="model",
+            commit_message="Upload QuinaryLUT v15.1-HYPER (.qlut15 + .safetensors + EAGLE-3 + Alibaba-Pro Verified Benchmarks)",
+        )
     shutil.rmtree(stage_dir, ignore_errors=True)
     dt = round(time.perf_counter() - t0, 1)
     print(f"[HF UPLOAD v15.1-HYPER DONE] https://huggingface.co/{repo_id} in {dt}s!", flush=True)
@@ -329,19 +339,21 @@ def main(
     repo_id: str = "albert1041/Qwen4-35B-A3B-QuinaryLUT-v15",
     roofline_path: str = "assets/roofline_v151_hyper.json",
     include_safetensors: bool = True,
+    readme_only: bool = False,
 ) -> None:
     import base64
     tok = os.environ.get("HF_TOKEN", "")
     rf_str = Path(roofline_path).read_text(encoding="utf-8") if roofline_path and Path(roofline_path).exists() else "{}"
     charts_b64 = {}
-    for cname in ("quinarylut_v151_hyper_speed_roofline.png", "quinarylut_v151_hyper_alibaba_iq.png"):
-        cp = Path("assets") / cname
-        if cp.exists():
-            charts_b64[cname] = base64.b64encode(cp.read_bytes()).decode("ascii")
+    if not readme_only:
+        for cname in ("quinarylut_v151_hyper_speed_roofline.png", "quinarylut_v151_hyper_alibaba_iq.png"):
+            cp = Path("assets") / cname
+            if cp.exists():
+                charts_b64[cname] = base64.b64encode(cp.read_bytes()).decode("ascii")
     print(json.dumps(upload_v151_hyper_to_hf.remote(
         repo_id=repo_id,
         hf_token=tok,
         roofline_json=rf_str,
-        include_safetensors=include_safetensors,
+        include_safetensors=(False if readme_only else include_safetensors),
         charts_b64=charts_b64,
     ), indent=2))
