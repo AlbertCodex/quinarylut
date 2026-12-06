@@ -1,0 +1,223 @@
+{
+  "gpu": "NVIDIA L40S",
+  "ckpt": "qwen4_35b_v24_omega",
+  "speed_before_v31_legacy_e3": {
+    "B1_CUDA_Graph": {
+      "avg_tok_s": 158.6,
+      "peak_tok_s": 161.1,
+      "avg_acc": 1.0,
+      "avg_step_ms": 6.31,
+      "exact": true
+    },
+    "EAGLE3_dk3": {
+      "avg_tok_s": 306.1,
+      "peak_tok_s": 318.4,
+      "avg_acc": 2.94,
+      "avg_step_ms": 9.62,
+      "exact": true,
+      "per_prompt_tok_s": {
+        "code_rbtree": 318.4,
+        "math_proof": 293.2,
+        "repo_edit": 306.6
+      }
+    },
+    "EAGLE3_dk3_PLD": {
+      "avg_tok_s": 311.4,
+      "peak_tok_s": 322.9,
+      "avg_acc": 2.89,
+      "avg_step_ms": 9.27,
+      "exact": true,
+      "per_prompt_tok_s": {
+        "code_rbtree": 295.2,
+        "math_proof": 316.2,
+        "repo_edit": 322.9
+      }
+    },
+    "EAGLE3_dk5": {
+      "avg_tok_s": 286.7,
+      "peak_tok_s": 298.0,
+      "avg_acc": 3.18,
+      "avg_step_ms": 11.09,
+      "exact": true,
+      "per_prompt_tok_s": {
+        "code_rbtree": 286.4,
+        "math_proof": 275.6,
+        "repo_edit": 298.0
+      }
+    },
+    "EAGLE3_dk5_PLD": {
+      "avg_tok_s": 303.0,
+      "peak_tok_s": 318.7,
+      "avg_acc": 3.26,
+      "avg_step_ms": 10.78,
+      "exact": true,
+      "per_prompt_tok_s": {
+        "code_rbtree": 294.8,
+        "math_proof": 295.5,
+        "repo_edit": 318.7
+      }
+    },
+    "Top6_EAGLE3_dk3_PLD": {
+      "avg_tok_s": 334.3,
+      "peak_tok_s": 339.2,
+      "avg_acc": 2.97,
+      "avg_step_ms": 8.89,
+      "exact": false
+    },
+    "Top6_EAGLE3_dk5_PLD": {
+      "avg_tok_s": 311.3,
+      "peak_tok_s": 328.8,
+      "avg_acc": 3.27,
+      "avg_step_ms": 10.5,
+      "exact": false
+    }
+  },
+  "speed_after_v31_native_e3": {
+    "B1_CUDA_Graph": {
+      "avg_tok_s": 160.6,
+      "peak_tok_s": 161.4,
+      "avg_acc": 1.0,
+      "avg_step_ms": 6.23,
+      "exact": true
+    },
+    "EAGLE3_dk3": {
+      "avg_tok_s": 329.5,
+      "peak_tok_s": 335.4,
+      "avg_acc": 2.97,
+      "avg_step_ms": 9.02,
+      "exact": true,
+      "per_prompt_tok_s": {
+        "code_rbtree": 325.3,
+        "math_proof": 327.8,
+        "repo_edit": 335.4
+      }
+    },
+    "EAGLE3_dk3_PLD": {
+      "avg_tok_s": 330.2,
+      "peak_tok_s": 341.4,
+      "avg_acc": 2.94,
+      "avg_step_ms": 8.91,
+      "exact": true,
+      "per_prompt_tok_s": {
+        "code_rbtree": 317.0,
+        "math_proof": 341.4,
+        "repo_edit": 332.1
+      }
+    },
+    "EAGLE3_dk5": {
+      "avg_tok_s": 301.5,
+      "peak_tok_s": 319.9,
+      "avg_acc": 3.25,
+      "avg_step_ms": 10.79,
+      "exact": true,
+      "per_prompt_tok_s": {
+        "code_rbtree": 297.8,
+        "math_proof": 286.7,
+        "repo_edit": 319.9
+      }
+    },
+    "EAGLE3_dk5_PLD": {
+      "avg_tok_s": 307.0,
+      "peak_tok_s": 318.6,
+      "avg_acc": 3.26,
+      "avg_step_ms": 10.63,
+      "exact": true,
+      "per_prompt_tok_s": {
+        "code_rbtree": 294.5,
+        "math_proof": 308.0,
+        "repo_edit": 318.6
+      }
+    },
+    "Top6_EAGLE3_dk3_PLD": {
+      "avg_tok_s": 335.4,
+      "peak_tok_s": 360.3,
+      "avg_acc": 2.96,
+      "avg_step_ms": 8.83,
+      "exact": false
+    },
+    "Top6_EAGLE3_dk5_PLD": {
+      "avg_tok_s": 323.0,
+      "peak_tok_s": 366.2,
+      "avg_acc": 3.34,
+      "avg_step_ms": 10.36,
+      "exact": false
+    }
+  },
+  "eval_heldout_base": {
+    "math_think": {
+      "chain_j0_5": [
+        0.825,
+        0.46,
+        0.222,
+        0.095,
+        0.032,
+        0.016
+      ],
+      "avg_acc_dk3": 2.51,
+      "avg_acc_dk5": 2.65
+    },
+    "coding": {
+      "chain_j0_5": [
+        0.952,
+        0.587,
+        0.143,
+        0.079,
+        0.0,
+        0.0
+      ],
+      "avg_acc_dk3": 2.68,
+      "avg_acc_dk5": 2.76
+    },
+    "prose": {
+      "chain_j0_5": [
+        0.841,
+        0.381,
+        0.079,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "avg_acc_dk3": 2.3,
+      "avg_acc_dk5": 2.3
+    }
+  },
+  "eval_heldout_eagle3": {
+    "math_think": {
+      "chain_j0_5": [
+        0.825,
+        0.635,
+        0.524,
+        0.381,
+        0.27,
+        0.175
+      ],
+      "avg_acc_dk3": 2.98,
+      "avg_acc_dk5": 3.81
+    },
+    "coding": {
+      "chain_j0_5": [
+        0.952,
+        0.841,
+        0.54,
+        0.397,
+        0.286,
+        0.19
+      ],
+      "avg_acc_dk3": 3.33,
+      "avg_acc_dk5": 4.21
+    },
+    "prose": {
+      "chain_j0_5": [
+        0.841,
+        0.571,
+        0.349,
+        0.111,
+        0.032,
+        0.016
+      ],
+      "avg_acc_dk3": 2.76,
+      "avg_acc_dk5": 2.92
+    }
+  },
+  "total_sec": 378.7
+}

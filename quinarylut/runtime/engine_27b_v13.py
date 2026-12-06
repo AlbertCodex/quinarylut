@@ -158,7 +158,7 @@ def _build_ascii_code_shortlist(tokenizer: Any, max_vocab: int, target_k: int = 
     # Always include special EOS / im_end tokens first
     specials = set()
     for sp in (tokenizer.eos_token_id, tokenizer.convert_tokens_to_ids("<|im_end|>")):
-        if sp is not None and 0 <= sp < max_vocab:
+        if sp is not None and 0 <= sp < max_vocab and int(sp) not in specials:
             specials.add(int(sp))
             keep.append(int(sp))
     # Scan in ascending BPE merge order (lowest IDs = highest frequency merges!)

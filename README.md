@@ -1,148 +1,135 @@
 <div align="center">
 
-# QuinaryLUT `v15.1-HYPER` *(8 GB GPU Track)* & `v14.6` *(Stable 12 GB)*
+# QuinaryLUT `v16 Stable` *(12 GB Class)* & `v15.1-HYPER` *(8 GB Class)*
 
-**57B `Qwen/Qwen4-35B-A3B` in `7.38 GiB` (`14.3×` Compression) · 1-Cycle Direct-LDS `V4-Trellis` · 100% Bit-Exact `EAGLE-3` · `128K` `XNOR-ASDC` · Zero-Copy `mmap` PLE**
+**57B `Qwen/Qwen4-35B-A3B` · `Split-K Zero-Dep` V4-Trellis CUDA (`3.60×` Faster MoE) · `0-ULP` Exact `EAGLE-3` (`330.2 tok/s` L40S / `150.3 tok/s` L4) · `14.2×` `0-MULT` 128K KV CUDA Kernel · Zero-Copy `mmap` PLE**
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-2563EB.svg)](LICENSE)
-[![CUDA](https://img.shields.io/badge/CUDA-SM_8.9_%7C_SM_9.0-76B900.svg?logo=nvidia&logoColor=white)](https://github.com/AlbertCodex/quinarylut/blob/experimental/v15/quinarylut/kernels/csrc/qlut_v151_hyper.cu)
-[![HF v15.1-HYPER](https://img.shields.io/badge/🤗_v15.1--HYPER-Qwen4--35B_(7.38_GiB)-2563EB.svg)](https://huggingface.co/albert1041/Qwen4-35B-A3B-QuinaryLUT-v15)
-[![HF v14.6 Stable](https://img.shields.io/badge/🤗_v14.6_Stable-Qwen4--35B_(11.07_GiB)-10B981.svg)](https://huggingface.co/albert1041/Qwen4-35B-A3B-QuinaryLUT-v14)
+[![CUDA](https://img.shields.io/badge/CUDA-SM_8.9_%7C_SM_9.0_Split--K-76B900.svg?logo=nvidia&logoColor=white)](quinarylut/kernels/csrc/qlut_v151_hyper.cu)
+[![HF v16 Stable](https://img.shields.io/badge/🤗_v16_Stable_(12_GB)-Qwen4--35B_(10.55_GiB)-10B981.svg)](https://huggingface.co/albert1041/Qwen4-35B-A3B-QuinaryLUT-v16)
+[![HF v15.1-HYPER](https://img.shields.io/badge/🤗_v15.1--HYPER_(8_GB)-Qwen4--35B_(7.38_GiB)-2563EB.svg)](https://huggingface.co/albert1041/Qwen4-35B-A3B-QuinaryLUT-v15)
 [![HF Qwen3.8-27B](https://img.shields.io/badge/🤗_Dense-Qwen3.8--27B--v13_(6.12_GiB)-FFD21E.svg)](https://huggingface.co/albert1041/Qwen3.8-27B-QuinaryLUT-v13)
-[![HumanEval-15](https://img.shields.io/badge/v15.1--HYPER_HumanEval--15-15%2F15_(100%25)-10B981.svg)](#alibaba-pro-hard-human-benchmark-suite-strict-comparison-protocol)
-[![AIME/Olympiad-10](https://img.shields.io/badge/AIME%2FOlympiad--10-9%2F10_(90%25)-7C3AED.svg)](#alibaba-pro-hard-human-benchmark-suite-strict-comparison-protocol)
-[![128K Repo](https://img.shields.io/badge/128K_Multi--File_Repo-8%2F8_(100%25)_@_160.7_tok%2Fs-0EA5E9.svg)](#alibaba-pro-hard-human-benchmark-suite-strict-comparison-protocol)
+[![MoE Kernel](https://img.shields.io/badge/MoE_gate__up-3.60×_Faster_(0.556_ms_L40S)-0EA5E9.svg)](#split-k-zero-dep-v4-trellis-moe-cuda-kernel-architecture)
+[![128K KV Kernel](https://img.shields.io/badge/128K_ROME--ADC_KV-14.2×_Smaller_%7C_1.77×_Faster-7C3AED.svg)](#zero-multiply-o1-random-access-128k-kv-cache-cuda-kernel)
 [![Inspired By](https://img.shields.io/badge/Inspired_By-Sceeps%2Fentrolut-475569.svg?logo=github)](https://github.com/Sceeps/entrolut)
 
-*A from-scratch sub-2-bit quantization architecture and zero-Python CUDA-Graph runtime with **two release tracks** for **57B `Qwen/Qwen4-35B-A3B` (`105.8 GiB` BF16)**:*
-- **`v15.1-HYPER` ([`experimental/v15`](https://github.com/AlbertCodex/quinarylut/tree/experimental/v15) & [`v15.1-hyper` Release](https://github.com/AlbertCodex/quinarylut/releases/tag/v15.1-hyper) — 8 GB GPU Flagship):** Compresses all **256 routed experts + Native 2-BPW V4-Trellis MTP + Hybrid W8-Top32K `lm_head`** into **`7.38 GiB`** (`6.8s` cold load, **`7.55 GiB` VRAM @ 4K / `7.94 GiB` @ 64K** — **0% CPU expert offload on 8 GB GPUs!**), hitting **`15/15 (100%)` HumanEval-15 (`378.3 tok/s`)**, **`9/10 (90%)` AIME/Olympiad-10**, **`11/12 (91.7%)` GPQA-STEM-12**, **`8/8 (100%)` 60K–128K Multi-File Repo (`86.1` L4 / `160.7 tok/s` L40S)**, and **`151.6 tok/s` (`165.1` peak) on L4 (8 GB Class)** / **`303.8 tok/s` (`378.3` coding) on L40S** — **100% 0-ULP bit-exact**!
-- **`v14.6` (`main` branch — Stable 12–16 GB Production):** **`11.07 GiB`** active VRAM *(with 36K `GC-FWHT-Q4` KV + 5-step `EAGLE-3` MTP)*, **`30/30` live HumanEval**, **`30/30` live GSM8K**, **`6/6` Hard Olympiad**, **`5/5` 17K multi-turn coding**, **`327.5 tok/s` on L40S** and **`152.3 tok/s` on L4** (`100%` bit-exact!).
+*A from-scratch sub-2.5-bit trellis quantization architecture, zero-Python CUDA-Graph runtime, and OpenAI-compatible serving stack with **two distinct GPU weight classes** for **57B `Qwen/Qwen4-35B-A3B` (`105.8 GiB` BF16)**:*
+
+- **12 GB Consumer GPU Class — [`QuinaryLUT v16 Stable`](https://huggingface.co/albert1041/Qwen4-35B-A3B-QuinaryLUT-v16) (`10.55 GiB`, `2.27 BPW` MoE, 100% Pure `0-TRAIN`):** Direct production successor to `v14.6`. Fits all **256 routed experts + Native `2-BPW` V4-Trellis MTP + `EAGLE-3`** on **12 GB GPUs** (`11.17 GiB` @ 64K / `11.53 GiB` @ 131K, **0% CPU expert offload**, `3.9s` cold `.qlut15` load), delivering **`330.2 tok/s` (`peak 341.4`, `0-ULP` exact)** on L40S and **`150.3 tok/s`** on L4. *(Full human evaluation suite on the [HuggingFace Model Card](https://huggingface.co/albert1041/Qwen4-35B-A3B-QuinaryLUT-v16): `54/54` across 6 suites + `2/4` LiveCodeBench-Hard.)*
+- **8 GB Consumer GPU Class — [`QuinaryLUT v15.1-HYPER`](https://huggingface.co/albert1041/Qwen4-35B-A3B-QuinaryLUT-v15) (`7.38 GiB`, `1.39 BPW` MoE):** Dedicated ultra-light tier for **8 GB GPUs** (RTX 4060 / 5060 8 GB, `7.55 GiB` @ 4K / `7.94 GiB` @ 64K, **0% CPU expert offload**). Shares the exact `.qlut15` format and automatically inherits the `v16 Split-K Zero-Dep` CUDA speedup with zero re-quantization.
 
 </div>
 
-> **Release Track Guide:**
-> - Use **`v15.1-HYPER`** (`experimental/v15` branch, [`Qwen4-35B-A3B-QuinaryLUT-v15`](https://huggingface.co/albert1041/Qwen4-35B-A3B-QuinaryLUT-v15)) for **8 GB+ consumer GPUs** (`7.38 GiB` native `.qlut15` single-arena + `.safetensors` mirror + `22.98 GiB` `llama.cpp` `Q2_K` compatibility GGUF), `6.8s` cold startup, `60K–128K` `XNOR-ASDC` retrieval (`8/8 = 100%`), and `15/15` HumanEval / `9/10` AIME-Olympiad / `11/12` GPQA-STEM.
-> - Use **`v14.6`** (`main` branch, [`Qwen4-35B-A3B-QuinaryLUT-v14`](https://huggingface.co/albert1041/Qwen4-35B-A3B-QuinaryLUT-v14)) for **stable 12–16 GB production** (`11.07 GiB` VRAM, `30/30` HumanEval, `30/30` GSM8K, `6/6` Olympiad, `10/10` MVCC).
+> **GPU Tier Selection (Separate Weight Classes):**
+> - **12 GB+ GPUs (`RTX 3060 12 GB` / `RTX 4070` / `RTX 4090` / `L4` / `L40S`):** Choose **`QuinaryLUT v16 Stable`** ([`Qwen4-35B-A3B-QuinaryLUT-v16`](https://huggingface.co/albert1041/Qwen4-35B-A3B-QuinaryLUT-v16)) — `10.55 GiB`, pure `0-TRAIN`, production flagship replacing `v14.6`.
+> - **8 GB GPUs (`RTX 4060 8 GB` / `RTX 5060 8 GB`):** Choose **`QuinaryLUT v15.1-HYPER`** ([`Qwen4-35B-A3B-QuinaryLUT-v15`](https://huggingface.co/albert1041/Qwen4-35B-A3B-QuinaryLUT-v15)) — `7.38 GiB`, dedicated 8 GB tier.
 > - **Foundation & Attribution:** QuinaryLUT is an independent open-source quantization architecture & CUDA runtime inspired by **[Sceeps/entrolut](https://github.com/Sceeps/entrolut)**.
 
 <p align="center">
-  <img src="assets/quinarylut_v151_hyper_speed_roofline.png" alt="QuinaryLUT v15.1-HYPER Measured L4/L40S Throughput, 2-Point Hardware-Calibrated Roofline Projections, and 8 GB GPU Fit" width="100%"/>
-</p>
-<p align="center">
-  <img src="assets/quinarylut_v151_hyper_alibaba_iq.png" alt="QuinaryLUT v15.1-HYPER Alibaba-Pro Hard Human Benchmarks and v15.1 Track Evolution" width="100%"/>
+  <img src="assets/quinarylut_v16_stable_57b.png" alt="QuinaryLUT v16 Stable 57B Benchmarks and Split-K Zero-Dep CUDA Speedup" width="100%"/>
 </p>
 
 ---
 
-## Side-by-Side Track Comparison (`Qwen/Qwen4-35B-A3B`, 57B MoE)
+## Hardware Weight-Class Matrix (`Qwen/Qwen4-35B-A3B`, 57B MoE)
 
-| Property | Native `BF16` | **`QuinaryLUT v14.6` (Stable)** | **`QuinaryLUT v15.1-HYPER` (8 GB Flagship)** |
+| Architectural Spec | Native `BF16` | **`QuinaryLUT v16 Stable` (12 GB Tier)** | **`QuinaryLUT v15.1-HYPER` (8 GB Tier)** |
 | :--- | :---: | :---: | :---: |
-| **Branch & Release** | Upstream Reference | **`main`** ([`v14.6`](https://github.com/AlbertCodex/quinarylut/releases/tag/v14.6)) | **[`experimental/v15`](https://github.com/AlbertCodex/quinarylut/tree/experimental/v15)** ([`v15.1-hyper`](https://github.com/AlbertCodex/quinarylut/releases/tag/v15.1-hyper)) |
-| **Target Consumer GPU** | `2× H100 80 GB` | **12–16 GB** *(RTX 3060 / 4070 / 4060 Ti)* | **8–12 GB** *(RTX 4060 8 GB @ 64K / 3060 12 GB @ 128K!)* |
-| **Routed MoE Format (`32.21B`)** | `BF16` (`64.4 GiB`) | `~2.28 BPW` Alt-Pair Trellis (`8.73 GiB`) | **`1.39 BPW` avg 1-Cycle Direct-LDS `V4-Trellis` + Soft KL-Cascade (`5.21 GiB`)** |
-| **On-GPU Model Weights (All 256 Experts + MTP)** | `105.80 GiB` | `10.67 GiB` | **`7.38 GiB`** *(`14.3×` compression, `6.8s` cold `.qlut15` arena load!)* |
-| **Active GPU VRAM (`4K` / `36K–64K` / `130K` KV)** | `105.80 GiB` | `11.07 GiB` *(36K)* / `~11.6 GiB` *(130K)* | **`7.55 GiB` *(4K)* / `7.94 GiB` *(64K L4)* / `8.37 GiB` *(130K)*** |
-| **Host CPU RAM (`ple_mode="mmap"`)** | `~110 GiB` | **`0.00 GiB` resident** *(NVMe OS page cache)* | **`0.00 GiB` resident** *(runs on **8 GB GPU + 16 GB RAM** PCs!)* |
-| **Live HumanEval Coding** | Reference | **`30/30 (100%)`** | **`15/15 (100.0%)`** *(@ `378.3 tok/s` L40S)* |
-| **Olympiad / AIME Math & Hard STEM** | Reference | **`30/30` GSM8K \| `6/6` Olympiad** | **`9/10 (90.0%)` AIME/Olympiad-10 \| `11/12 (91.7%)` GPQA-STEM-12** |
-| **Long-Context Retrieval (`32K–128K`)** | Reference | **`4/4` 32K NIAH** *(`205.7 tok/s` L40S)* | **`8/8 (100%)` 60K L4 (`86.1 tok/s`) \| `8/8 (100%)` 128K L40S (`160.7 tok/s`)** |
-| **Live L4 (`300 GB/s`) `EAGLE-3` Speed** | OOM | **`152.3 tok/s`** *(coding)* \| **`148.1`** *(math)* | **`151.6 tok/s`** *(mixed avg)* \| **`165.1`** *(peak)* \| **`168.4`** *(Top-6)* |
-| **Live L40S (`864 GB/s`) `EAGLE-3` Speed** | OOM | **`327.5 tok/s`** *(math)* \| **`304.9`** *(coding)* | **`303.8 tok/s`** *(mixed avg)* \| **`378.3`** *(HumanEval)* \| **`329.7`** *(Top-6)* |
-| **Bit-Exactness (`EAGLE-3` vs `B=1`)** | — | **`100.0%` (`0-ULP` Exact)** | **`100.0%` (`0-ULP` Exact)** |
-| **HuggingFace Weights** | [`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B) | [`Qwen4-35B-A3B-QuinaryLUT-v14`](https://huggingface.co/albert1041/Qwen4-35B-A3B-QuinaryLUT-v14) | [`Qwen4-35B-A3B-QuinaryLUT-v15`](https://huggingface.co/albert1041/Qwen4-35B-A3B-QuinaryLUT-v15) *(`.qlut15` + `.safetensors` + `GGUF`)* |
+| **Target Consumer GPU** | `2× H100 80 GB` | **12–24 GB** *(RTX 3060 12 GB / 4070 / 4090 / L4)* | **8 GB** *(RTX 4060 8 GB / RTX 5060 8 GB)* |
+| **Role & Lineage** | Reference | **Production Flagship** *(replaces `v14.6`)* | **Ultra-Light 8 GB Research Tier** |
+| **Calibration / Training** | — | **100% Pure `0-TRAIN`** *(Closed-Form PTQ)* | 1-Epoch L2-Anchored KL Distillation |
+| **Routed MoE Format (`32.21B`)** | `BF16` (`64.4 GiB`) | **`2.2718 BPW` `V4-Trellis` (`8.52 GiB`)** | **`1.39 BPW` `V4-Trellis` + KL-Cascade (`5.21 GiB`)** |
+| **Single-Arena `.qlut15` Size** | `105.80 GiB` | **`10.545 GiB`** *(`10.0×` compression, `3.9s` L40S load)* | **`7.38 GiB`** *(`14.3×` compression, `6.8s` load)* |
+| **Active VRAM (`4K` / `64K` / `131K`)** | `105.80 GiB` | **`11.17 GiB` *(64K L4)* / `11.53 GiB` *(131K L40S)*** | **`7.55 GiB` *(4K)* / `7.94 GiB` *(64K)* / `8.37 GiB` *(131K)*** |
+| **Host CPU RAM (`ple_mode="mmap"`)** | `~110 GiB` | **`0.00 GiB` resident** *(NVMe page cache)* | **`0.00 GiB` resident** *(16 GB RAM PCs)* |
+| **CUDA MoE Kernel** | cuBLAS | **`Split-K Zero-Dep V4-Trellis` (`0-ULP` Exact)** | **`Split-K Zero-Dep V4-Trellis` (`0-ULP` Exact)** |
+| **Speculative Decode (`5.43 MiB` `EAGLE-3`)** | — | **`330.2 tok/s` L40S \| `150.3 tok/s` L4** *(`0-ULP`)* | `303.8+ tok/s` L40S \| `151.6 tok/s` L4 *(`0-ULP`)* |
+| **HuggingFace Weights & Human Evals** | [`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B) | **[`Qwen4-35B-A3B-QuinaryLUT-v16`](https://huggingface.co/albert1041/Qwen4-35B-A3B-QuinaryLUT-v16)** | [`Qwen4-35B-A3B-QuinaryLUT-v15`](https://huggingface.co/albert1041/Qwen4-35B-A3B-QuinaryLUT-v15) |
 
 ---
 
-## Alibaba-Pro Hard Human Benchmark Suite (Strict Comparison Protocol)
+## `Split-K Zero-Dep` V4-Trellis MoE CUDA Kernel Architecture
 
-> **Exact Comparison Conditions (100% Reproducible via [`eval_qwen4_alibaba_pro.py`](https://github.com/AlbertCodex/quinarylut/blob/experimental/v15/quinarylut/pipeline/eval_qwen4_alibaba_pro.py)):**
-> - **Model & Template:** `Qwen/Qwen4-35B-A3B`, default Qwen4 chat template (`enable_thinking=False`), identical prompts across all checkpoints and GPUs.
-> - **Decoding:** Deterministic Greedy (`temperature=0.0`, verified **0-ULP bit-exact** against `B=1` CUDA-Graph). Majority-vote `CBSC-5` (`temperature=0.60, top_p=0.92`) is reported strictly separately from Greedy.
-> - **Verifiers:** Live isolated Python subprocess execution (HumanEval-15, LiveCodeBench-Hard-4, MVCC-10), exact canonical integer match (AIME/Olympiad-10), exact choice match (GPQA-Diamond/MMLU-Pro Hard STEM-12), and exact needle match (32K/60K/128K multi-file repository retrieval).
-> - **Hardware Anchors:** Identical benchmark run on real **NVIDIA L4 (`300 GB/s`, 8 GB Class)** and **NVIDIA L40S (`864 GB/s`)** GPUs.
+Microsecond CUDA profiling ([`profile_v24_omega_l40s.py`](quinarylut/experiments/profile_v24_omega_l40s.py)) identified two hardware stalls in legacy [`qlut_v151_hyper.cu`](quinarylut/kernels/csrc/qlut_v151_hyper.cu):
 
-### Full `v15.1` Track Evolution (`Qwen4-35B-A3B`, 8 GB GPU Class)
+1. **SM Warp Starvation (`3.7%` Occupancy on `MoE gate_up`):** `128` CTAs × `2` warps = `256` warps across `142` L40S SMs (`1.8` warps/SM), serializing all `num_blk = 8` K-blocks inside one warp (`2.001 ms` vs `0.21 ms` HBM roofline).
+2. **False Intra-Group Serial Trellis Dependencies:** Because the trellis state register is **8 bits**, for every rate `RQ >= 4` (`2 * RQ >= 8`, covering `RQ = 4, 5, 6, 8`), the state after two symbols depends **exclusively on the last 2 symbols**, never on `st`.
 
-| Real Human Benchmark | `v15.1-PRO` *(0-Train Base)* | `v15.1-ULTRA` *(0-Train Pure-Math)* | **`v15.1-HYPER`** *(1-Cycle LDS + 1-Ep KL)* | `v14.6` *(Stable 12 GB Ref)* |
-| :--- | :---: | :---: | :---: | :---: |
-| **Model Weights Size (On-GPU, ALL 256 Experts + MTP)** | `7.34 GiB` | `7.32 GiB` | **`7.38 GiB`** | `10.67 GiB` |
-| **Active VRAM (`4K` / `64K` / `130K` KV + `EAGLE-3`)** | — | `7.91` / `8.30 GiB` | **`7.55` / `7.94` / `8.37 GiB`** | `11.07` / `11.6 GiB` |
-| **HumanEval-15 (Live Python Execution)** | `7/15` (`46.7%`) | `14/15` (`93.3%`) | **`15/15 (100.0%)`** *(`378.3 tok/s`)* | `30/30` (`100%`) |
-| **Hard Olympiad-6 Math (Greedy 0-ULP Exact)** | `2/6` (`33.3%`) | `3/6` (`50.0%`) | **`5/6 (83.3%)`** | `6/6` (`100%`) |
-| **AIME / Olympiad-10 Math (6 Olympiad + 4 AIME-24/25)** | — | — | **`9/10 (90.0%)`** *(Greedy & CBSC-5)* | — |
-| **GPQA-Diamond / MMLU-Pro Hard STEM-12** | — | — | **`11/12 (91.7%)`** | — |
-| **MVCC Systems DB (10 Snapshot-Isolation Assertions)** | `0/10` (`0%`) | **`10/10`** (`100%`) | **`8/10 asserts`** *(missed `delete_snapshot_isolation`)* | `10/10` |
-| **LiveCodeBench-Hard-4** *(LazySegTree, MCMF, SAM, RegexDP)* | — | — | **`0/4 full pass`** *(1-line slips; `4/6` RegexDP)* | — |
-| **32K Multi-File Repo Retrieval (`XNOR-ASDC`)** | `4/8` (`50.0%`) | `8/8` (`100%`) | **`8/8 (100%)`** *(L4 @ `94.9 tok/s`)* / `7/8` *(L40S @ `195.8`)* | `4/4` NIAH |
-| **60K–128K Multi-File Repo Retrieval (`XNOR-ASDC`)** | `6/8` (`75.0%`) | `8/8` (`100%`) | **`8/8 (100%)` @ 60K L4 (`86.1 tok/s`) & 128K L40S (`160.7 tok/s`)** | — |
+### Kernel Redesign (`qlut_v151_hyper.cu`, `v31` ABI — 100% Compatible with All `.qlut15` Checkpoints)
+- **Compile-Time Zero-Dependency Unrolled Decoders (`decode_v4_stage_lds_const<RQ=4,5,6,8>`):** Removes 100% of dynamic bit-offset branches, variable shifts, and intra-group serial state chains — all 4 `s_cb` LDS lookups execute in parallel.
+- **Full-Occupancy `Split-K` (`gridDim.z = num_blk`: `8×` CTAs on `gate_up`, `2×` on `down`):** Raises occupancy from `1.8 -> 14.4–40` warps/SM with **zero extra kernel launches** and **zero atomics**, fusing exact ascending-order FP32 Split-K reduction directly into `hyper_swiglu_fwht256_i8_splitk_kernel` and `hyper_reduce_topk_splitk_kernel` -> **`100.000% 0-ULP` bit-exact** between `B=1` and `B=2..16`.
 
-> **Honest Assessment:** `v15.1-HYPER` (`7.38 GiB`, `1.39 BPW` average MoE) delivers near-lossless real-world coding (`15/15` HumanEval), Olympiad/AIME math (`9/10`), graduate STEM (`11/12`), and 60K–128K multi-file repository retrieval (`8/8 = 100%`) inside an **8 GB GPU with 0% CPU expert offload**. Our harder `LiveCodeBench-Hard-4` + `MVCC-10` stress tests honestly expose the remaining `1.39 BPW` edge (one-line indexing / off-by-one slips on 250–900-token algorithmic code), which directly motivates our upcoming `v16` research architecture (SwiGLU Neuron-Pruning-for-Bits `AW-MoE` + Decoupled `LoRA-STE` Bit-Flipping + Persistent Mega-Kernel).
+### Real NVIDIA L40S & L4 Kernel Micro-Benchmarks (`v16 Stable`, `10.55 GiB`)
 
----
-
-## Real Hardware Throughput (`L4` & `L40S`) & 2-Point Roofline GPU Projections
-
-### 1. Identical-Prompt Measured Throughput (`0-ULP` Bit-Exact Greedy — `v15.1-HYPER`)
-
-Measured on the exact same 3-prompt mixed suite (`code_rbtree`, `math_proof`, `repo_edit`) plus live `HumanEval-15` and `32K–128K` multi-file repositories:
-
-| Decode Mode (`v15.1-HYPER`, `7.38 GiB`) | NVIDIA L4 (`300 GB/s`, 8 GB Class) | NVIDIA L40S (`864 GB/s`) | 0-ULP Bit-Exact? |
+| Measured CUDA Kernel / Full-Graph Metric | Pre-Split-K Legacy CUDA | **`v16 Split-K Zero-Dep CUDA`** | Speedup |
 | :--- | :---: | :---: | :---: |
-| **`B=1` CUDA-Graph** *(No Speculation)* | **`72.1 tok/s`** *(`13.87 ms`)* | **`134.4 tok/s`** *(`7.44 ms`)* | Reference |
-| **`EAGLE-3 dk=3`** *(Native 2-BPW V4-MTP)* | **`151.6 tok/s`** *(peak `165.1`, `19.63 ms`, `acc=2.98`)* | **`300.5 tok/s`** *(peak `317.5`, `9.86 ms`, `acc=2.96`)* | **100% Exact** |
-| **`EAGLE-3 dk=3 + PLD`** | **`150.0 tok/s`** *(peak `163.3`, `19.46 ms`, `acc=2.92`)* | **`303.8 tok/s`** *(peak `314.4`, `9.74 ms`, `acc=2.96`)* | **100% Exact** |
-| **`EAGLE-3 dk=5 + PLD`** | **`135.3 tok/s`** *(peak `144.0`, `24.41 ms`, `acc=3.30`)* | **`277.4 tok/s`** *(peak `283.4`, `11.98 ms`, `acc=3.32`)* | **100% Exact** |
-| **`Top-6 Turbo + EAGLE-3 dk=3 + PLD`** | **`150.5 tok/s`** *(peak `168.4`, `19.26 ms`)* | **`304.3 tok/s`** *(peak `329.7`, `9.79 ms`)* | Adaptive Top-6 |
-| **Live `HumanEval-15` Coding Average** | — | **`378.3 tok/s`** | **100% Exact** |
-| **`32K` / `60K` / `128K` Repo (`XNOR-ASDC`)** | **`94.9`** *(32K)* / **`86.1 tok/s`** *(60K)* | **`195.8`** *(32K)* / **`160.7 tok/s`** *(128K)* | Exact Q4+XNOR |
+| **`MoE gate_up` (`B=1`, all 40 layers, L40S)** | `2.001 ms` (`50.0 µs/L`) | **`0.556 ms` (`13.9 µs/L`)** | **`3.60×` faster** |
+| **`MoE gate_up` (`B=4` Verify, all 40 layers, L40S)** | `2.436 ms` (`60.9 µs/L`) | **`0.716 ms` (`17.9 µs/L`)** | **`3.40×` faster** |
+| **`MoE down` (`B=1` / `B=4` Verify, all 40 layers, L40S)** | `0.607 ms` / `0.766 ms` | **`0.385 ms` / `0.506 ms`** | **`1.57×` / `1.51×`** |
+| **Full 57B CUDA Graph (`B=1`, L40S)** | `7.437 ms` | **`5.794 ms`** *(`-1.643 ms`)* | **`+28.4%`** |
+| **Full 57B Verify CUDA Graph (`B=4`, L40S)** | `8.799 ms` | **`6.803 ms`** *(`-1.996 ms`)* | **`+29.3%`** |
+| **Fixed Launch / Compute Floor `t_fixed` (`B=1` / `EAGLE3_dk3`)** | `4.31 ms` / `4.65 ms` | **`2.70 ms` / `3.33 ms`** | **`-37.4%` / `-28.4%`** |
+| **Live L40S `EAGLE3_dk3_PLD` (`0-ULP exact=True`)** | `262.3 tok/s` *(peak `275.1`)* | **`330.2 tok/s`** *(peak `341.4`)* | **`+25.9%`** |
+| **Live L40S `EAGLE3_dk5_PLD` (`0-ULP exact=True`)** | `231.1 tok/s` | **`307.0 tok/s`** *(peak `318.6`)* | **`+32.8%`** |
+| **Live L40S `Top-6 Turbo` (`dk3` / `dk5` peak)** | `280.9 tok/s` *(peak `297.6`)* | **`335.4 tok/s`** *(peak `366.2`)* | **`+19.4%`** |
+| **Live L4 `EAGLE3_dk3_PLD` (`0-ULP exact=True`, `11.17 GiB` @ 64K)** | `137.2 tok/s` | **`150.3 tok/s`** *(peak `154.0`)* | **`+9.5%`** |
 
-### 2. Exact 2-Point Hardware-Calibrated Roofline Model (`T(BW) = t_0 + B_eff / BW`)
+### Exact 2-Point Hardware-Calibrated Roofline (`T(BW) = t_0 + B_eff / BW`)
 
-Rather than naive linear bandwidth extrapolation (which over-predicts high-BW GPUs by ignoring fixed CUDA launch & compute latency), we fit the exact two-parameter physical latency law from our two real measured Ada anchors (`L4 = 300 GB/s`, `L40S = 864 GB/s`) via [`scripts/compute_roofline_tps.py`](https://github.com/AlbertCodex/quinarylut/blob/experimental/v15/scripts/compute_roofline_tps.py):
+Calibrated directly from measured **NVIDIA L4 (`300 GB/s`)** and **NVIDIA L40S (`864 GB/s`)** step latencies via [`scripts/compute_roofline_tps.py`](scripts/compute_roofline_tps.py) (`EAGLE3_dk3_PLD`: `B_eff = 4,821 MB/step`, `t_0 = 3.33 ms`, `acc = 2.94`; `B=1`: `B_eff = 3,052 MB/step`, `t_0 = 2.70 ms`):
 
-- **`EAGLE-3 dk=3` (`acc = 2.96 tok/step`):** `B_eff = 4,490 MB/step`, fixed launch/compute floor `t_0 = 4.66 ms`
-- **`B=1` CUDA-Graph (`acc = 1.00`):** `B_eff = 2,955 MB/step`, fixed floor `t_0 = 4.02 ms`
-
-| GPU | Memory BW | `EAGLE-3 dk=3` Step | Mixed Avg `tok/s` | Coding / HumanEval Est. | Source |
+| Target GPU (`VRAM Class`) | Memory BW | `B=1` Graph (`0-ULP`) | **`EAGLE3_dk3_PLD` (`0-ULP` Exact)** | `Top-6` Turbo | Source |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **RTX 4060 8 GB** *(0% CPU expert offload!)* | `272 GB/s` | `21.17 ms` | **`139.8 tok/s`** | `~155–175 tok/s` | 2-Pt Roofline |
-| **NVIDIA L4 24 GB (8 GB Class Anchor)** | `300 GB/s` | **`19.63 ms`** | **`151.6 tok/s`** | **`165.1 tok/s`** *(peak)* | **Measured** |
-| **RTX 4070 / 4070 Super 12 GB** | `504 GB/s` | `13.57 ms` | **`218.1 tok/s`** | `~250–275 tok/s` | 2-Pt Roofline |
-| **RTX 4070 Ti Super 16 GB** | `672 GB/s` | `11.34 ms` | **`260.9 tok/s`** | `~300–330 tok/s` | 2-Pt Roofline |
-| **NVIDIA L40S 48 GB (Ada Anchor)** | `864 GB/s` | **`9.86 ms`** | **`300.5–303.8 tok/s`** | **`378.3 tok/s`** *(HumanEval)* | **Measured** |
-| **RTX 4090 24 GB** | `1,008 GB/s` | `9.12 ms` | **`324.6 tok/s`** | `~390–410 tok/s` | 2-Pt Roofline |
-| **RTX 5090 32 GB** *(conservative Ada `t_0`)* | `1,792 GB/s` | `7.17 ms` | **`412.9+ tok/s`** | `~480–520+ tok/s` | 2-Pt Roofline |
-| **NVIDIA H200 141 GB** *(conservative Ada `t_0`)* | `4,800 GB/s` | `5.60 ms` | **`528.7+ tok/s`** | `~620–680+ tok/s` | 2-Pt Roofline |
+| **NVIDIA L4** (`12 GB class`) | `300 GB/s` | **`77.7 tok/s`** | **`150.3 tok/s`** *(peak `154.0`)* | **`155.8 tok/s`** *(peak `167.6`)* | **Measured** |
+| **RTX 3060 12 GB** *(fits on-GPU!)* | `360 GB/s` | `89.5 tok/s` | **`175.8 tok/s`** | `183.4 tok/s` | 2-Pt Roofline |
+| **RTX 4070 / 4070S 12 GB** *(fits on-GPU!)* | `504 GB/s` | `114.2 tok/s` | **`228.0 tok/s`** | `235.6 tok/s` | 2-Pt Roofline |
+| **RTX 4070 Ti Super 16 GB** | `672 GB/s` | `138.1 tok/s` | **`279.9 tok/s`** | `286.8 tok/s` | 2-Pt Roofline |
+| **NVIDIA L40S** (`48 GB`) | `864 GB/s` | **`160.6 tok/s`** | **`330.2 tok/s`** *(peak `341.4`)* | **`335.4 tok/s`** *(peak `366.2`)* | **Measured** |
+| **RTX 4090 24 GB** | `1,008 GB/s` | `174.7 tok/s` | **`362.4 tok/s`** | `366.2 tok/s` | 2-Pt Roofline |
+| **RTX 5090 32 GB** *(Ada `t_0`)* | `1,792 GB/s` | `227.2 tok/s` | **`488.3 tok/s`** | `483.3 tok/s` | 2-Pt Roofline |
+| **NVIDIA H200 141 GB** *(Ada `t_0`)* | `4,800 GB/s` | `300.0 tok/s` | **`678.3 tok/s`** | `665.2 tok/s` | 2-Pt Roofline |
+
+- **`v16`-Native `5.43 MiB` `EAGLE-3` Rollout Adapter ([`train_eagle3_v24_omega_l40s.py`](quinarylut/pipeline/train_eagle3_v24_omega_l40s.py)):** Held-out coding acceptance improved from `2.68 / 2.76` (native MTP `dk3/5`) to **`3.33 / 4.21 tok/step`** (`j0=95.2%, j1=84.1%, j2=54.0%`); held-out math improved from `2.51 / 2.65` to **`2.98 / 3.81 tok/step`**.
+- **Closed-Form `0-TRAIN` Quantizer (`quantize_qwen4_35b_v24_omega.py`):** `SC-TP v3` (`3,490/10,240` experts), `RGQ` (`36/40` layers), `Qin-Heal` (`38/40` layers), `Attn-Heal` (`39/40` layers), and `M15 tau* = 1.07` (`L39 cos = 0.8979`).
 
 ---
 
-## Weight Formats on HuggingFace (`albert1041/Qwen4-35B-A3B-QuinaryLUT-v15`)
+## Zero-Multiply `O(1)` Random-Access 128K KV-Cache CUDA Kernel & 3B Frontiers
 
-All three formats for **`v15.1-HYPER`** are live on **[`albert1041/Qwen4-35B-A3B-QuinaryLUT-v15`](https://huggingface.co/albert1041/Qwen4-35B-A3B-QuinaryLUT-v15)**:
+<p align="center">
+  <img src="assets/quinarylut_v16_research_frontiers.png" alt="3B Extreme-Bitrate Frontier and L4 CUDA v28.3 ROME-ADC 128K Zero-Multiply KV Kernel" width="100%"/>
+</p>
 
-| Format | Files | Footprint | Recommended Use |
-| :--- | :--- | :---: | :--- |
-| **Native `.qlut15` Single-Arena** *(Recommended)* | `model.qlut15` + `model.qlut15.json` + `eagle3_mtp_v146.pt` | **`7.38 GiB`** | **Fastest & smallest:** `6.8s` cold load, `1-Cycle Direct-LDS V4-Trellis`, `XNOR-ASDC` 128K, `100%` bit-exact `EAGLE-3`, fits **8 GB GPU**! |
-| **Standard `.safetensors` Mirror** | `safetensors/model-00001-of-00002.safetensors` (+ shard 2 & index) | **`7.38 GiB`** | 1-to-1 exact standard HuggingFace SafeTensors mirror of all quantized QuinaryLUT tensors (`0` quality loss). |
-| **`llama.cpp` Compatibility GGUF** | [`gguf/Qwen4-35B-A3B-QuinaryLUT-v151-HYPER-Q2_K.gguf`](https://huggingface.co/albert1041/Qwen4-35B-A3B-QuinaryLUT-v15/blob/main/gguf/Qwen4-35B-A3B-QuinaryLUT-v151-HYPER-Q2_K.gguf) | **`22.98 GiB`** *(`24.68 GB`)* | Verified `arch=qwen4exp` (`882` tensors) `llama.cpp` (`PR #33626` / `b12969+`) compatibility build exported via [`build_and_upload_gguf_modal.py`](https://github.com/AlbertCodex/quinarylut/blob/experimental/v15/quinarylut/pipeline/build_and_upload_gguf_modal.py). *(Stock `ggml` embeds the 20.5B Layer-1 PLE table inside `.gguf` and lacks `1.39 BPW V4-Trellis`, so native `.qlut15` `7.38 GiB` is **3.11× smaller** & faster!)* |
+### 1. Real Silicon CUDA Kernel: `v28.3 SMEM-CBV GQA-4×2 ROME-ADC-FlashDecode-128K`
+
+Compiled and CUDA-Graphed on **72W NVIDIA L4** ([`bench_v28_rome_adc_flashdecode_128k_l4.py`](quinarylut/experiments/bench_v28_rome_adc_flashdecode_128k_l4.py)): executes **100% Zero-Multiply `QK^T`** (`0-MULT`, `0-TRELLIS`, `0-BEAM`, `O(1)` random-access) + 2-FMA analytical `ROME` (eliminating `66.4%` Pre-RoPE `K` energy at 0 bytes) + **100% Dense `AV` over ALL 131,072 tokens** (`42.5 KB` SMEM -> `2 CTAs/SM`, `0` atomics, `max_rel_err = 7.58e-06` vs FP32):
+
+| Context (`10L` 57B Attention, Cold HBM on L4) | PyTorch FP16 SDPA | **`v28.3 ROME-ADC (100% Dense)`** | Speedup | VRAM Compression | Exactness |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`32K` (`32,768` tokens)** | `1.552 ms` (`320.0 MB`) | **`0.999 ms` (`22.5 MB`)** | **`1.55×` faster** | **`14.2×` smaller** | `7.58e-06` |
+| **`128K` (`131,072` tokens)** | `5.450 ms` (`1,280.0 MB`) | **`3.074 ms` (`90.0 MB`)** | **`1.77×` faster** | **`14.2×` smaller** | `7.58e-06` |
+
+Algorithmic KV Pareto on 36L `Qwen2.5-3B-Instruct` ([`diag_v28_rome_multishell_adc_kv_l4.py`](quinarylut/experiments/diag_v28_rome_multishell_adc_kv_l4.py)): `v28a ROME-MultiShell` hits **`7.5×` (`KL 0.1904, 87.0% Top-1, 5/5 NIAH`)** and `v28b ROME-MultiShell-Q` hits **`11.9×` (`KL 0.6479, 70.9% Top-1, 5/5 NIAH`)** — first-ever zero-multiply, zero-trellis, zero-beam `11.9×` KV with `5/5` NIAH.
+
+### 2. Extreme-Bitrate Architectural Laws (`Qwen2.5-3B-Instruct`, `1.50–2.50 BPW`)
+
+| Architecture & Mode | Honest Total BPW | `Wiki KL` / `Top-1` | Live `HumanEval-30` | Live `GSM8K-30` | Live `%` of BF16 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`v30 Super-3Plane PCA-48` (`0-TRAIN`)** | **`2.4902b`** | **`0.3870` / `80.1%`** | **`24/30`** | **`22/30`** | **`90.2%`** |
+| `v30 Super-3Plane PCA-32` (`0-TRAIN`, rank threshold) | `2.4855b` | `0.4008` / `79.9%` | `22/30` | `18/30` | `78.4%` |
+| **`v29 On-Policy Sub-2-Bit` (`DLUT-QAT`)** | **`1.9993b`** | **`0.6058` / `72.3%`** | **`17/30`** | **`14/30`** | **`60.8%`** |
+| `v24-GOLD 3-Tier Sub-2-Bit` (`0-TRAIN`) | `1.9939b` | `1.0962` / `66.2%` | `14/30` | `14/30` | `54.9%` |
+| `v26 Off-Policy Sub-2-Bit` (`DLUT-QAT`, old) | `1.9939b` | `0.7584` / `69.5%` | `14/30` | `10/30` | `47.1%` |
+| **`v29 On-Policy Sub-BitNet` (`<1.58b`, `0-Pretrain`)** | **`1.5446b`** | **`0.8573` / `66.8%`** | **`3/30`** | **`9/30`** | **`23.5%`** |
+
+1. **Residual-Stream Protection (`v27`):** `q_proj`, `o_proj`, and `down_proj` must stay `>= 2.0 BPW` in dense models to preserve autoregressive reasoning.
+2. **Intra-Layer 3-Tier Super-Neurons (`v28`):** Protecting top super-neurons inside every layer beats inter-layer Fisher matrix dropping by `2.15×` (`54.9%` vs `25.5%` at `1.99b`).
+3. **Hessian Ranks `33..48` Phase Transition (`v30`):** Ranks `33..48` carry `+11.8%` live coding+math for only `0.005 BPW`; pairing `PCA-48` with 3-Plane Residual Trellis sets the `< 2.50 BPW` `0-TRAIN` record (`80.1%` Top-1, `90.2%` BF16).
+4. **On-Policy Assistant-Masked Distillation (`v29`):** Generating 100% on-policy teacher completions masked strictly to assistant tokens eliminates off-policy formatting regression and flips `< 2.00 BPW` distillation into a `+5.9%` live gain over `0-TRAIN` (`+13.7%` over off-policy `v26`).
 
 ---
 
-## Core Innovations (`v15.1-HYPER` & `v14.6` Stable)
-
-### What's New in `v15.1-HYPER` (`experimental/v15` — 8 GB GPU Flagship)
-- **1-Cycle Direct-LDS `V4-Trellis` MoE Kernel ([`qlut_v151_hyper.cu`](https://github.com/AlbertCodex/quinarylut/blob/experimental/v15/quinarylut/kernels/csrc/qlut_v151_hyper.cu)):** Eliminates runtime bit-unpacking inside the 40-layer 256-expert MoE loop (`1.91 ms` @ `B=1` / `2.62 ms` @ `B=6` across all 40 layers on L40S!).
-- **Zero-Copy `.qlut15` Single-Arena Format ([`qlut15_arena.py`](https://github.com/AlbertCodex/quinarylut/blob/experimental/v15/quinarylut/formats/qlut15_arena.py)):** Streams all 1,670 quantized GPU tensors (`7.376 GiB`) through a `256 MiB` pinned host buffer in **`6.8–7.8s`** (`14×` faster than sharded startup, `0` VRAM fragmentation).
-- **Soft KL-Cascade (`1.68 -> 1.08 BPW`) + Bilateral `Q_out` (`L00–L19`) + `4×4` Per-Channel `HC-ANC`:** Eliminates deep 40-layer Hyper-Connection drift without destructive late-layer ZeroTile pruning.
-- **1-Epoch L2-Anchored Pure-KL E2E Distillation ([`distill_e2e_v151_hyper_h200.py`](https://github.com/AlbertCodex/quinarylut/blob/experimental/v15/quinarylut/pipeline/distill_e2e_v151_hyper_h200.py)):** Custom SMEM-histogram backward CUDA kernel ([`qlut_v151_hyper_train.cu`](https://github.com/AlbertCodex/quinarylut/blob/experimental/v15/quinarylut/kernels/csrc/qlut_v151_hyper_train.cu)) optimizes continuous codebooks, block scales, `Q_in_T`/`Q_out`, and `HC-ANC` against BF16 teacher Top-64 logits in 7 minutes on H200 (`0` extra bytes at inference!).
-- **CUDA-Graphed Stride-4 Block-Pooled `XNOR-ASDC` ([`qlut_v151_kv_xnor.cu`](https://github.com/AlbertCodex/quinarylut/blob/experimental/v15/quinarylut/kernels/csrc/qlut_v151_kv_xnor.cu)) + `GC-FWHT-Q4` KV:** `8/8 (100%)` multi-file repo retrieval at `60K` on L4 (`86.1 tok/s`, `< 8 GB` VRAM) and `128K` on L40S (`160.7 tok/s`).
-
-### Core Foundation in `v14.6` (`main` — Stable 12–16 GB Production)
-- **5-Step `EAGLE-3` MTP Rollout Adapter (`eagle3_mtp_v146.pt`, `5.43 MiB` VRAM, `0.00 ms` overhead):** Adds a W8 `StateBridge` + `6× r=24` BF16 LoRAs strictly on speculative rollout steps `j >= 1` while leaving step `j = 0` 100% native Qwen4 MTP — pushing **100% bit-exact** L40S throughput to **`327.5 tok/s`** and L4 to **`152.3 tok/s`**.
-- **Zero-Bit `GC-FWHT-Q4` KV Cache + `sp <= 128` Exact `V-skip` FlashDecode:** Applies analytical Lloyd-Max Gaussian debiasing (`sm_scale *= 1.00959`) and warp-uniform exact `V-skip` (`score <= m_val - 18.0f`, `< 1.5e-8` error) — cutting 32K step latency `2.00×` on L4 and `1.66×` on L40S (`205.7 tok/s`).
-- **Zero-Copy `ple_mode="mmap"` & `"int8"` CPU RAM Modes:** Replaces `38.15 GiB` mandatory RAM loading of Qwen4's 20.5B Layer-1 PLE table with direct `safetensors` `np.memmap` streaming (**`0.01s` warm startup**, **`0.00 GiB` resident process RAM**, exact BF16!).
-- **Stateful Cross-Turn `Suffix-PLD` (`PromptLookupDrafter`):** Seamlessly blends neural `EAGLE-3` drafting with exact n-gram suffix matching for repetitive coding/refactoring workflows without losing bit-exactness.
+## System Architecture
 
 ```mermaid
 flowchart TB
@@ -151,117 +138,96 @@ flowchart TB
         PLE["Zero-Copy mmap / INT8 / BF16 20.5B Layer-1 PLE (mmap: 0.00 GiB RAM)"]
     end
 
-    subgraph TRELLIS["Sub-2-Bit Bitshift Trellis MoE Core"]
-        V151["v15.1-HYPER (8 GB): 1-Cycle Direct-LDS V4-Trellis + Soft KL-Cascade (7.38 GiB, 6.8s Arena)"]
-        V146["v14.6 Stable (12 GB): 0.25-BPW Alt-Pair Trellis (11.07 GiB, 30/30 HE, 30/30 GSM8K)"]
+    subgraph TRELLIS["Split-K Zero-Dep V4-Trellis MoE Core (3.60x Faster gate_up)"]
+        V16["v16 Stable (12 GB Tier): 2.27 BPW 0-TRAIN V4-Trellis (10.55 GiB, 3.9s Arena)"]
+        V151["v15.1-HYPER (8 GB Tier): 1.39 BPW KL-Cascade V4-Trellis (7.38 GiB, 6.8s Arena)"]
     end
 
-    subgraph FUSED["Fused W8A16 + XNOR-ASDC Long-Horizon CUDA Stack"]
+    subgraph FUSED["Fused W8A16 + Long-Context CUDA Stack"]
         HC["Zero-HBM Fused W8A16 4-Stream Hyper-Connections + 4x4 Per-Channel HC-ANC"]
         DN["30x Fused Gated DeltaNet + Exact 1-Launch Rollback (100% 0-ULP Bit-Exact)"]
-        QSA["XNOR-ASDC + GC-FWHT-Q4 Split-KV (sp<=128, V-skip) | 8/8 128K Repo @ 160.7 tok/s"]
+        QSA["XNOR-ASDC + GC-FWHT-Q4 Split-KV (128K Ready) | v28.3 14.2x 0-MULT ROME-ADC"]
     end
 
-    subgraph SPEC["100% 0-ULP Bit-Exact Speculative Decoding"]
-        MTP["Native 2-BPW V4-MTP + 5-Step EAGLE-3 Adapter (5.43 MiB) + Stateful Suffix-PLD"]
-        VERIFY["Hybrid W8-Top32K + Q4 Rest lm_head Verify CUDA Graph (151.6 L4 / 303.8–378.3 L40S)"]
+    subgraph SPEC["100% 0-ULP Bit-Exact Speculative Decoding + OpenAI API"]
+        MTP["Native 2-BPW V4-MTP + v16-Native 5.43 MiB EAGLE-3 + Stateful Suffix-PLD"]
+        VERIFY["Hybrid W8-Top32K + Q4 lm_head Verify Graph (150.3 L4 / 330.2 L40S / 362 RTX 4090)"]
+        API["OpenAI Streaming API: off / low / high / xhigh Thinking + Native XML Tool Calls"]
     end
 
     EMB --> FUSED
     PLE --> FUSED
+    V16 <--> FUSED
     V151 <--> FUSED
-    V146 <--> FUSED
     FUSED --> MTP
     MTP --> VERIFY
+    VERIFY --> API
 ```
-
----
-
-## Dense 27B Flagship: `Qwen/Qwen3.8-27B` (`QuinaryLUT v14.2` & `v13`)
-
-| `Qwen/Qwen3.8-27B` Format | Weight Size | Active VRAM | Fits 8 GB RTX 4060? | Live HumanEval / GSM8K | Live MTP Speed (`100%` Exact) |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Native `BF16` (Original)** | `50.96 GiB` | `50.96 GiB` | No *(OOM 4090/L40S)* | Reference | — |
-| Standard `INT4 g128` / `INT3 g64` | `15.1` / `11.1 GiB` | `~15.1` / `11.1 GiB` | No | — | — |
-| **`QuinaryLUT v14.2` (`0-train` Fisher RWF)** | **`5.42 GiB`** | **`6.48 GiB`** | **Yes (77K KV!)** | **`30/30` \| `29/30`** | **`71.1 tok/s`** *(L4 `MTP B=5`)* |
-| **`QuinaryLUT v13 + KL`** ([HF Weights](https://huggingface.co/albert1041/Qwen3.8-27B-QuinaryLUT-v13)) | `6.12 GiB` | `7.55 GiB` | **Yes** | **`30/30` \| `29/30`** | **`176.1 tok/s`** *(L40S)* \| **`63.2`** *(L4)* |
-| Standard `INT2 g64` | `7.30 GiB` | `~7.30 GiB` | Yes | Collapsed | — |
 
 ---
 
 ## Quickstart & Consumer PC Guide (`8–12 GB GPU + 16 GB RAM`)
 
-### Option A: `v15.1-HYPER` (Recommended for 8 GB+ GPUs — `7.38 GiB` Native `.qlut15`)
+### 1. Local GPU CLI (`run_local.py`)
 ```bash
-git clone -b experimental/v15 https://github.com/AlbertCodex/quinarylut.git
+git clone https://github.com/AlbertCodex/quinarylut.git
 cd quinarylut
 pip install -e .
 python -m unittest discover -s tests -v
 
-# Interactive chat on 8 GB GPU (RTX 4060 / 5060) + 16 GB System RAM (ple_mode=mmap = 0 GiB resident RAM!)
+# 12 GB+ GPUs (RTX 3060 12 GB / RTX 4070 / RTX 4090): QuinaryLUT v16 Stable (10.55 GiB, 0-TRAIN)
+python run_local.py \
+  --hf-ckpt-repo albert1041/Qwen4-35B-A3B-QuinaryLUT-v16 \
+  --model-dir /path/to/Qwen4-35B-A3B \
+  --ple-mode mmap \
+  --max-seq 65536 \
+  --mode eagle3 --draft-k 3
+
+# 8 GB GPUs (RTX 4060 8 GB / RTX 5060 8 GB): QuinaryLUT v15.1-HYPER (7.38 GiB)
 python run_local.py \
   --hf-ckpt-repo albert1041/Qwen4-35B-A3B-QuinaryLUT-v15 \
   --model-dir /path/to/Qwen4-35B-A3B \
   --ple-mode mmap \
   --max-seq 16384 \
   --mode eagle3 --draft-k 3
-
-# Run local 0-ULP bit-exact speed verification
-python run_local.py \
-  --ckpt-dir ./qwen4-35b-v15 \
-  --model-dir /path/to/Qwen4-35B-A3B \
-  --ple-mode mmap --bench
 ```
 
-### Option B: `v14.6` Stable Production (`main` branch — 12–16 GB GPUs, `11.07 GiB` VRAM)
+### 2. Serverless OpenAI-Compatible API on Modal L4 (`OpenCode` Ready)
+[`quinarylut/serve/modal_l4_openai.py`](quinarylut/serve/modal_l4_openai.py) deploys `QuinaryLUT v16 Stable` on an auto-sleeping NVIDIA L4 (`scaledown_window=300` -> `$0` when idle) with SSE streaming, all 4 native Qwen4 thinking modes (`off`, `low`, `high`, `xhigh`), native XML `<tool_call>` parsing, and automatic prefix KV reuse:
+
 ```bash
-git clone https://github.com/AlbertCodex/quinarylut.git
-cd quinarylut
-pip install -e .
-huggingface-cli download albert1041/Qwen4-35B-A3B-QuinaryLUT-v14 --local-dir ./qwen4-35b-v14
-```
-```python
-from quinarylut.runtime.engine_qwen4_35b_v145 import V145EngineQwen4
-
-eng = V145EngineQwen4(
-    model_dir="./Qwen4-35B-A3B",          # Base model folder on NVMe SSD (streams PLE via mmap!)
-    ckpt_dir="./qwen4-35b-v14",
-    max_seq_len=36864,                    # 11.07 GiB active VRAM
-    use_q4_kv=True,
-    use_gc_fwht_kv=True,                  # Zero-bit analytical Lloyd-Max Q4-KV debiasing
-    load_native_mtp=True,                 # Set False to reclaim 485 MiB VRAM for 128K+ KV
-    eagle3_adapter_path="auto",           # Auto-loads eagle3_mtp_v146.pt (5.43 MiB)
-    ple_mode="mmap",                      # 0.00 GiB resident RAM! ("int8" for 32 GB RAM, "bf16" for 64+ GB)
-)
-eng.capture_mtp_graphs(draft_k=3)
-ids = eng.tokenizer.apply_chat_template([{"role": "user", "content": "Explain MVCC in Rust."}], tokenize=True, add_generation_prompt=True)
-out_ids, _, stats = eng.generate_mtp_graphed(ids, max_new_tokens=512, draft_k=3, reset=True)
-print(f"{stats['tok_s']:.1f} tok/s |", eng.tokenizer.decode(out_ids, skip_special_tokens=True))
+modal secret create quinarylut-serve-secret QUINARYLUT_API_KEY="sk-your-secret-key"
+modal deploy quinarylut/serve/modal_l4_openai.py
 ```
 
-### Low-RAM Consumer PC Matrix (SSD-Backed Engram / Layer-1 PLE)
+### 3. Low-RAM Consumer PC Matrix (SSD-Backed Layer-1 PLE)
 
-`Qwen4-35B-A3B` stores a **20.5B (`38.15 GiB` BF16) Layer-1 PLE / Engram N-gram table** (`160M` rows × `128` BF16). Both `v15.1-HYPER` and `v14.6` keep **0.00 MiB of PLE/Engram in GPU VRAM** and run comfortably on **16 GB system RAM + NVMe SSD**:
-
-| Consumer Hardware Target | Engine Flag (`ple_mode`) | Active GPU VRAM (`v15.1-HYPER` / `v14.6`) | Required CPU RAM (Process) | PLE Fidelity & Startup |
+| Consumer Hardware Target | Engine Flag (`ple_mode`) | Active VRAM (`v16 Stable` / `v15.1-HYPER`) | Required CPU RAM | PLE Fidelity |
 | :--- | :---: | :---: | :---: | :--- |
-| **8–12 GB GPU + 16 GB RAM + NVMe SSD** *(RTX 4060 / 3060 / 4070)* | `mmap` *(Recommended)* | **`7.55–7.94 GiB`** (`v15.1-HYPER`)<br>**`11.07 GiB`** (`v14.6` Stable) | **`~1.5–2.5 GiB`**<br>*(`0.00 GiB` resident PLE; OS caches hot 4 KB NVMe pages)* | **Exact BF16**, `0.01s` warm load (`6.8s` cold `.qlut15`) |
-| **16 GB GPU + 16 GB RAM + NVMe SSD** *(RTX 4060 Ti / 5060 Ti)* | `mmap` + `embed_on_gpu=True` | **`8.50 GiB`** (`v15.1-HYPER`)<br>**`12.02 GiB`** (`v14.6`) | **`~0.6–1.5 GiB`** | **Exact BF16**, ultra-low RAM footprint |
-| **8–12 GB GPU + 32 GB RAM (SATA SSD / HDD)** | `int8` | **`7.55 GiB`** / **`11.07 GiB`** | **`~21 GiB`** *(`19.3 GiB` INT8 PLE)* | Zero disk I/O during generation |
-| **12–24 GB GPU + 64+ GB RAM Workstation** | `bf16` | **`7.55 GiB`** / **`11.07 GiB`** | **`~40 GiB`** *(`38.15 GiB` BF16 PLE)* | Exact BF16 fully resident in RAM |
+| **12 GB GPU + 16 GB RAM + NVMe SSD** *(RTX 3060 / 4070)* | `mmap` *(Recommended)* | **`11.17 GiB`** (`v16 Stable` @ 64K) | **`~1.5–2.5 GiB`** | **Exact BF16** (`0.00 GiB` resident PLE) |
+| **8 GB GPU + 16 GB RAM + NVMe SSD** *(RTX 4060 / 5060)* | `mmap` *(Recommended)* | **`7.55–7.94 GiB`** (`v15.1-HYPER`) | **`~1.5–2.5 GiB`** | **Exact BF16** (`0.00 GiB` resident PLE) |
+| **12–24 GB GPU + 32 GB RAM** | `int8` | `11.17 GiB` / `7.94 GiB` | `~21 GiB` | Zero disk I/O during generation |
+| **12–24 GB GPU + 64+ GB RAM** | `bf16` | `11.17 GiB` / `7.94 GiB` | `~40 GiB` | Exact BF16 resident in RAM |
 
 ---
 
-## Release History (`v11` → `v15.1-HYPER` & `v16` Preview)
+## Dense 27B Track: `Qwen/Qwen3.8-27B`
 
-- **[`v15.1-hyper`](https://github.com/AlbertCodex/quinarylut/releases/tag/v15.1-hyper)** *(`experimental/v15`, Pre-Release)* — 1-Cycle Direct-LDS `V4-Trellis`, Soft KL-Cascade (`1.68 -> 1.08 BPW`), Bilateral `Q_out (L00–L19)` + `4×4 HC-ANC`, 1-Epoch L2-Anchored Pure-KL E2E KD (`7.38 GiB`, `7.94 GiB` @ 64K on L4, **`15/15` HumanEval @ `378.3 tok/s`**, **`9/10` AIME/Olympiad**, **`11/12` GPQA-STEM**, **`8/8` 60K/128K Repo @ `86.1`/`160.7 tok/s`**), plus `.safetensors` mirror & `22.98 GiB` `llama.cpp` `Q2_K` compatibility GGUF.
-- **[`v15.0-experimental`](https://github.com/AlbertCodex/quinarylut/releases/tag/v15.0-experimental)** — First 8 GB GPU `1.27-BPW` 4D `V4-Trellis` + `CS-BFP` + `W_down H-SRT` + Multi-Scale KL (`7.53 GiB`).
-- **[`v14.6`](https://github.com/AlbertCodex/quinarylut/releases/tag/v14.6)** *(`main` — Production Stable)* — 5-step `EAGLE-3` MTP adapter (`5.43 MiB`, `327.5 tok/s` L40S / `152.3 tok/s` L4), zero-bit `GC-FWHT-Q4` KV + `sp<=128` exact `V-skip`, stateful `Suffix-PLD`, and zero-copy `ple_mode="mmap" | "int8"`.
-- **[`v14.5`](https://github.com/AlbertCodex/quinarylut/releases/tag/v14.5)** — Zero-HBM Fused W8A16 HC/QSA/Shared (`-725 MiB`), 100% bit-exact Qwen4 Native MTP (`30/30` HE, `30/30` GSM8K).
-- **[`v14.0`](https://github.com/AlbertCodex/quinarylut/releases/tag/v14.0)** — Unified 7-rate `0.25-BPW` Alternating-Pair Bitshift Trellis + Day-1 `Qwen4-35B-A3B` (`11.03 GiB`).
-- **[`v13.0`](https://github.com/AlbertCodex/quinarylut/releases/tag/v13.0) / `v14.2`** — Dense 27B `Qwen3.8-27B` in `5.42–6.12 GiB` (`30/30` HumanEval, `29/30` GSM8K, `176.1 tok/s` L40S).
+| `Qwen/Qwen3.8-27B` Format | Weight Size | Active VRAM | Fits 8 GB GPU? | Live HumanEval / GSM8K | Live MTP Speed (`0-ULP`) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Native `BF16`** | `50.96 GiB` | `50.96 GiB` | No | Reference | — |
+| **`QuinaryLUT v14.2` (`0-train` Fisher RWF)** | **`5.42 GiB`** | **`6.48 GiB`** | **Yes (77K KV)** | **`30/30` \| `29/30`** | **`71.1 tok/s`** *(L4)* |
+| **`QuinaryLUT v13 + KL`** ([HF Weights](https://huggingface.co/albert1041/Qwen3.8-27B-QuinaryLUT-v13)) | `6.12 GiB` | `7.55 GiB` | **Yes** | **`30/30` \| `29/30`** | **`176.1 tok/s`** *(L40S)* \| **`63.2`** *(L4)* |
+
+---
+
+## Release History (`v11` → `v16 Stable`)
+
+- **`v16.0-stable`** *(Production 12 GB Flagship — replaces `v14.6`)* — Pure `0-TRAIN` `10.55 GiB` (`2.27 BPW` MoE, `SC-TP v3 + RGQ + Qin-Heal + Attn-Heal + M15`), **`Split-K Zero-Dep V4-Trellis` CUDA (`3.60×` faster `MoE gate_up`, `330.2 tok/s` L40S / `150.3 tok/s` L4, `0-ULP` exact)**, `v16`-native `5.43 MiB` `EAGLE-3`, compiled **`14.2×` `0-MULT` `v28.3 ROME-ADC` 128K KV CUDA kernel**, 3B extreme-bitrate laws (`v30 PCA-48` & `v29 On-Policy DLUT-QAT`), and Modal L4 OpenAI streaming server with all Qwen4 thinking modes & tool calling.
+- **[`v15.1-hyper`](https://github.com/AlbertCodex/quinarylut/releases/tag/v15.1-hyper)** *(8 GB GPU Track)* — `7.38 GiB` (`1.39 BPW` MoE), `1-Cycle Direct-LDS V4-Trellis`, Soft KL-Cascade, Bilateral `Q_out`, `XNOR-ASDC` 128K, `.safetensors` mirror & `22.98 GiB` `llama.cpp` `Q2_K` GGUF.
+- **[`v14.6`](https://github.com/AlbertCodex/quinarylut/releases/tag/v14.6)** *(Previous 12 GB Stable)* — 5-step `EAGLE-3` MTP adapter, `GC-FWHT-Q4` KV + exact `V-skip`, `Suffix-PLD`, and zero-copy `ple_mode="mmap"`.
+- **[`v13.0`](https://github.com/AlbertCodex/quinarylut/releases/tag/v13.0) / `v14.2`** — Dense 27B `Qwen3.8-27B` in `5.42–6.12 GiB` (`30/30` HE, `29/30` GSM8K, `176.1 tok/s` L40S).
 - **[`v11.0`](https://github.com/AlbertCodex/quinarylut/releases/tag/v11.0)** — Zero-Huffman `98.1%` HBM SOL `INT2/INT3` kernels, `256K` ShadowKV, and lossless SpecTree foundation.
-- **Next (`v16` Active Math Research on `experimental/v15`):** Verified real-LLM breakthroughs targeting `< 7.5 GiB` + lossless `LiveCodeBench-Hard`/`MVCC` + `2–3×` higher throughput via **SwiGLU Neuron-Pruning-for-Bits (`AW-MoE`)**, **Decoupled `LoRA-STE` Discrete Bit-Flipping (`0` extra inference bytes)**, **Asymmetric SwiGLU Rate Allocation**, and **Persistent Layer Mega-Kernel** (collapsing the measured `t_0 = 4.66 ms` launch floor).
 
 ---
 

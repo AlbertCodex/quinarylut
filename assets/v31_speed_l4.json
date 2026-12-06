@@ -1,0 +1,77 @@
+{
+  "gpu": "NVIDIA L4",
+  "ckpt": "qwen4_35b_v24_omega",
+  "vram_allocated_gib": 11.169,
+  "speed": {
+    "B1_CUDA_Graph": {
+      "avg_tok_s": 77.7,
+      "peak_tok_s": 78.0,
+      "avg_acc": 1.0,
+      "avg_step_ms": 12.87,
+      "exact": true
+    },
+    "EAGLE3_dk3": {
+      "avg_tok_s": 147.5,
+      "peak_tok_s": 150.4,
+      "avg_acc": 2.88,
+      "avg_step_ms": 19.57,
+      "exact": true,
+      "per_prompt_tok_s": {
+        "code_rbtree": 142.9,
+        "math_proof": 149.2,
+        "repo_edit": 150.4
+      }
+    },
+    "EAGLE3_dk3_PLD": {
+      "avg_tok_s": 150.3,
+      "peak_tok_s": 154.0,
+      "avg_acc": 2.91,
+      "avg_step_ms": 19.4,
+      "exact": true,
+      "per_prompt_tok_s": {
+        "code_rbtree": 143.7,
+        "math_proof": 154.0,
+        "repo_edit": 153.1
+      }
+    },
+    "EAGLE3_dk5": {
+      "avg_tok_s": 132.6,
+      "peak_tok_s": 138.5,
+      "avg_acc": 3.2,
+      "avg_step_ms": 24.1,
+      "exact": true,
+      "per_prompt_tok_s": {
+        "code_rbtree": 130.8,
+        "math_proof": 128.6,
+        "repo_edit": 138.5
+      }
+    },
+    "EAGLE3_dk5_PLD": {
+      "avg_tok_s": 134.8,
+      "peak_tok_s": 143.9,
+      "avg_acc": 3.22,
+      "avg_step_ms": 23.85,
+      "exact": true,
+      "per_prompt_tok_s": {
+        "code_rbtree": 131.0,
+        "math_proof": 129.6,
+        "repo_edit": 143.9
+      }
+    },
+    "Top6_EAGLE3_dk3_PLD": {
+      "avg_tok_s": 155.8,
+      "peak_tok_s": 167.6,
+      "avg_acc": 2.9,
+      "avg_step_ms": 18.65,
+      "exact": false
+    },
+    "Top6_EAGLE3_dk5_PLD": {
+      "avg_tok_s": 149.8,
+      "peak_tok_s": 167.5,
+      "avg_acc": 3.38,
+      "avg_step_ms": 22.6,
+      "exact": false
+    }
+  },
+  "total_sec": 119.3
+}

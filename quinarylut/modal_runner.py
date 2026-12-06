@@ -30,6 +30,7 @@ GPU_USD_PER_SEC: dict[str, float] = {
     "A100-40GB": 0.000583,
     "A100-80GB": 0.000694,
     "H100": 0.001097,
+    "H200": 0.001261,
 }
 
 app = modal.App(APP_NAME)
@@ -70,7 +71,7 @@ cuda_image = (
     )
 )
 
-qwen4_image = (
+_qwen4_base_image = (
     modal.Image.from_registry("nvidia/cuda:12.6.3-devel-ubuntu22.04", add_python="3.12")
     .apt_install("ninja-build", "build-essential", "git")
     .pip_install(
@@ -99,6 +100,20 @@ qwen4_image = (
             "TOKENIZERS_PARALLELISM": "false",
         }
     )
+)
+
+qwen4_image = (
+    _qwen4_base_image
+    .add_local_python_source("quinarylut")
+    .add_local_dir(
+        Path(__file__).resolve().parent / "kernels" / "csrc",
+        remote_path="/root/quinarylut/kernels/csrc",
+    )
+)
+
+qwen4_serve_image = (
+    _qwen4_base_image
+    .pip_install("fastapi[standard]>=0.115.0")
     .add_local_python_source("quinarylut")
     .add_local_dir(
         Path(__file__).resolve().parent / "kernels" / "csrc",

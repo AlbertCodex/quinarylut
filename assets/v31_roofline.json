@@ -1,0 +1,506 @@
+{
+  "B1_CUDA_Graph": {
+    "ms_l4_measured": 12.87,
+    "ms_l40s_measured": 6.23,
+    "acc": 1.0,
+    "bytes_eff_mb": 3051.6,
+    "t_fixed_ms": 2.7,
+    "projections": {
+      "RTX 4060 8 GB": {
+        "bw_gbs": 272.0,
+        "step_ms": 13.92,
+        "tok_s": 71.9,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 8 GB (v15.1-HYPER 7.4 GiB)"
+      },
+      "NVIDIA L4 (Measured)": {
+        "bw_gbs": 300.0,
+        "step_ms": 12.87,
+        "tok_s": 77.7,
+        "kind": "measured",
+        "note": "Measured Hardware Anchor (12 GB Class)"
+      },
+      "RTX 3060 12 GB": {
+        "bw_gbs": 360.0,
+        "step_ms": 11.17,
+        "tok_s": 89.5,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 12 GB (GDDR6, 192-bit)"
+      },
+      "RTX 4070 / 4070S 12 GB": {
+        "bw_gbs": 504.0,
+        "step_ms": 8.75,
+        "tok_s": 114.2,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 12 GB (GDDR6X)"
+      },
+      "RTX 4070 Ti Super 16 GB": {
+        "bw_gbs": 672.0,
+        "step_ms": 7.24,
+        "tok_s": 138.1,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 16 GB (GDDR6X)"
+      },
+      "NVIDIA L40S (Measured)": {
+        "bw_gbs": 864.0,
+        "step_ms": 6.23,
+        "tok_s": 160.5,
+        "kind": "measured",
+        "note": "Measured Hardware Anchor (Ada)"
+      },
+      "RTX 4090 24 GB": {
+        "bw_gbs": 1008.0,
+        "step_ms": 5.73,
+        "tok_s": 174.7,
+        "kind": "roofline_calibrated",
+        "note": "Flagship Consumer 24 GB (GDDR6X)"
+      },
+      "RTX 5090 32 GB": {
+        "bw_gbs": 1792.0,
+        "step_ms": 4.4,
+        "tok_s": 227.2,
+        "kind": "roofline_calibrated",
+        "note": "Blackwell Consumer 32 GB (GDDR7)"
+      },
+      "NVIDIA H200 141 GB": {
+        "bw_gbs": 4800.0,
+        "step_ms": 3.33,
+        "tok_s": 300.0,
+        "kind": "roofline_calibrated",
+        "note": "Datacenter Hopper HBM3e"
+      }
+    }
+  },
+  "EAGLE3_dk3": {
+    "ms_l4_measured": 19.57,
+    "ms_l40s_measured": 9.02,
+    "acc": 2.97,
+    "bytes_eff_mb": 4848.5,
+    "t_fixed_ms": 3.41,
+    "projections": {
+      "RTX 4060 8 GB": {
+        "bw_gbs": 272.0,
+        "step_ms": 21.23,
+        "tok_s": 139.9,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 8 GB (v15.1-HYPER 7.4 GiB)"
+      },
+      "NVIDIA L4 (Measured)": {
+        "bw_gbs": 300.0,
+        "step_ms": 19.57,
+        "tok_s": 151.8,
+        "kind": "measured",
+        "note": "Measured Hardware Anchor (12 GB Class)"
+      },
+      "RTX 3060 12 GB": {
+        "bw_gbs": 360.0,
+        "step_ms": 16.88,
+        "tok_s": 176.0,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 12 GB (GDDR6, 192-bit)"
+      },
+      "RTX 4070 / 4070S 12 GB": {
+        "bw_gbs": 504.0,
+        "step_ms": 13.03,
+        "tok_s": 228.0,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 12 GB (GDDR6X)"
+      },
+      "RTX 4070 Ti Super 16 GB": {
+        "bw_gbs": 672.0,
+        "step_ms": 10.62,
+        "tok_s": 279.6,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 16 GB (GDDR6X)"
+      },
+      "NVIDIA L40S (Measured)": {
+        "bw_gbs": 864.0,
+        "step_ms": 9.02,
+        "tok_s": 329.3,
+        "kind": "measured",
+        "note": "Measured Hardware Anchor (Ada)"
+      },
+      "RTX 4090 24 GB": {
+        "bw_gbs": 1008.0,
+        "step_ms": 8.22,
+        "tok_s": 361.4,
+        "kind": "roofline_calibrated",
+        "note": "Flagship Consumer 24 GB (GDDR6X)"
+      },
+      "RTX 5090 32 GB": {
+        "bw_gbs": 1792.0,
+        "step_ms": 6.11,
+        "tok_s": 485.8,
+        "kind": "roofline_calibrated",
+        "note": "Blackwell Consumer 32 GB (GDDR7)"
+      },
+      "NVIDIA H200 141 GB": {
+        "bw_gbs": 4800.0,
+        "step_ms": 4.42,
+        "tok_s": 672.2,
+        "kind": "roofline_calibrated",
+        "note": "Datacenter Hopper HBM3e"
+      }
+    }
+  },
+  "EAGLE3_dk3_PLD": {
+    "ms_l4_measured": 19.4,
+    "ms_l40s_measured": 8.91,
+    "acc": 2.94,
+    "bytes_eff_mb": 4820.9,
+    "t_fixed_ms": 3.33,
+    "projections": {
+      "RTX 4060 8 GB": {
+        "bw_gbs": 272.0,
+        "step_ms": 21.05,
+        "tok_s": 139.6,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 8 GB (v15.1-HYPER 7.4 GiB)"
+      },
+      "NVIDIA L4 (Measured)": {
+        "bw_gbs": 300.0,
+        "step_ms": 19.4,
+        "tok_s": 151.5,
+        "kind": "measured",
+        "note": "Measured Hardware Anchor (12 GB Class)"
+      },
+      "RTX 3060 12 GB": {
+        "bw_gbs": 360.0,
+        "step_ms": 16.72,
+        "tok_s": 175.8,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 12 GB (GDDR6, 192-bit)"
+      },
+      "RTX 4070 / 4070S 12 GB": {
+        "bw_gbs": 504.0,
+        "step_ms": 12.9,
+        "tok_s": 228.0,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 12 GB (GDDR6X)"
+      },
+      "RTX 4070 Ti Super 16 GB": {
+        "bw_gbs": 672.0,
+        "step_ms": 10.5,
+        "tok_s": 279.9,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 16 GB (GDDR6X)"
+      },
+      "NVIDIA L40S (Measured)": {
+        "bw_gbs": 864.0,
+        "step_ms": 8.91,
+        "tok_s": 330.0,
+        "kind": "measured",
+        "note": "Measured Hardware Anchor (Ada)"
+      },
+      "RTX 4090 24 GB": {
+        "bw_gbs": 1008.0,
+        "step_ms": 8.11,
+        "tok_s": 362.4,
+        "kind": "roofline_calibrated",
+        "note": "Flagship Consumer 24 GB (GDDR6X)"
+      },
+      "RTX 5090 32 GB": {
+        "bw_gbs": 1792.0,
+        "step_ms": 6.02,
+        "tok_s": 488.3,
+        "kind": "roofline_calibrated",
+        "note": "Blackwell Consumer 32 GB (GDDR7)"
+      },
+      "NVIDIA H200 141 GB": {
+        "bw_gbs": 4800.0,
+        "step_ms": 4.33,
+        "tok_s": 678.3,
+        "kind": "roofline_calibrated",
+        "note": "Datacenter Hopper HBM3e"
+      }
+    }
+  },
+  "EAGLE3_dk5": {
+    "ms_l4_measured": 24.1,
+    "ms_l40s_measured": 10.79,
+    "acc": 3.25,
+    "bytes_eff_mb": 6116.9,
+    "t_fixed_ms": 3.71,
+    "projections": {
+      "RTX 4060 8 GB": {
+        "bw_gbs": 272.0,
+        "step_ms": 26.2,
+        "tok_s": 124.1,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 8 GB (v15.1-HYPER 7.4 GiB)"
+      },
+      "NVIDIA L4 (Measured)": {
+        "bw_gbs": 300.0,
+        "step_ms": 24.1,
+        "tok_s": 134.9,
+        "kind": "measured",
+        "note": "Measured Hardware Anchor (12 GB Class)"
+      },
+      "RTX 3060 12 GB": {
+        "bw_gbs": 360.0,
+        "step_ms": 20.7,
+        "tok_s": 157.0,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 12 GB (GDDR6, 192-bit)"
+      },
+      "RTX 4070 / 4070S 12 GB": {
+        "bw_gbs": 504.0,
+        "step_ms": 15.85,
+        "tok_s": 205.1,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 12 GB (GDDR6X)"
+      },
+      "RTX 4070 Ti Super 16 GB": {
+        "bw_gbs": 672.0,
+        "step_ms": 12.81,
+        "tok_s": 253.7,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 16 GB (GDDR6X)"
+      },
+      "NVIDIA L40S (Measured)": {
+        "bw_gbs": 864.0,
+        "step_ms": 10.79,
+        "tok_s": 301.2,
+        "kind": "measured",
+        "note": "Measured Hardware Anchor (Ada)"
+      },
+      "RTX 4090 24 GB": {
+        "bw_gbs": 1008.0,
+        "step_ms": 9.78,
+        "tok_s": 332.4,
+        "kind": "roofline_calibrated",
+        "note": "Flagship Consumer 24 GB (GDDR6X)"
+      },
+      "RTX 5090 32 GB": {
+        "bw_gbs": 1792.0,
+        "step_ms": 7.12,
+        "tok_s": 456.2,
+        "kind": "roofline_calibrated",
+        "note": "Blackwell Consumer 32 GB (GDDR7)"
+      },
+      "NVIDIA H200 141 GB": {
+        "bw_gbs": 4800.0,
+        "step_ms": 4.98,
+        "tok_s": 652.0,
+        "kind": "roofline_calibrated",
+        "note": "Datacenter Hopper HBM3e"
+      }
+    }
+  },
+  "EAGLE3_dk5_PLD": {
+    "ms_l4_measured": 23.85,
+    "ms_l40s_measured": 10.63,
+    "acc": 3.26,
+    "bytes_eff_mb": 6075.6,
+    "t_fixed_ms": 3.6,
+    "projections": {
+      "RTX 4060 8 GB": {
+        "bw_gbs": 272.0,
+        "step_ms": 25.93,
+        "tok_s": 125.7,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 8 GB (v15.1-HYPER 7.4 GiB)"
+      },
+      "NVIDIA L4 (Measured)": {
+        "bw_gbs": 300.0,
+        "step_ms": 23.85,
+        "tok_s": 136.7,
+        "kind": "measured",
+        "note": "Measured Hardware Anchor (12 GB Class)"
+      },
+      "RTX 3060 12 GB": {
+        "bw_gbs": 360.0,
+        "step_ms": 20.47,
+        "tok_s": 159.2,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 12 GB (GDDR6, 192-bit)"
+      },
+      "RTX 4070 / 4070S 12 GB": {
+        "bw_gbs": 504.0,
+        "step_ms": 15.65,
+        "tok_s": 208.3,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 12 GB (GDDR6X)"
+      },
+      "RTX 4070 Ti Super 16 GB": {
+        "bw_gbs": 672.0,
+        "step_ms": 12.64,
+        "tok_s": 257.9,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 16 GB (GDDR6X)"
+      },
+      "NVIDIA L40S (Measured)": {
+        "bw_gbs": 864.0,
+        "step_ms": 10.63,
+        "tok_s": 306.7,
+        "kind": "measured",
+        "note": "Measured Hardware Anchor (Ada)"
+      },
+      "RTX 4090 24 GB": {
+        "bw_gbs": 1008.0,
+        "step_ms": 9.63,
+        "tok_s": 338.7,
+        "kind": "roofline_calibrated",
+        "note": "Flagship Consumer 24 GB (GDDR6X)"
+      },
+      "RTX 5090 32 GB": {
+        "bw_gbs": 1792.0,
+        "step_ms": 6.99,
+        "tok_s": 466.5,
+        "kind": "roofline_calibrated",
+        "note": "Blackwell Consumer 32 GB (GDDR7)"
+      },
+      "NVIDIA H200 141 GB": {
+        "bw_gbs": 4800.0,
+        "step_ms": 4.86,
+        "tok_s": 670.3,
+        "kind": "roofline_calibrated",
+        "note": "Datacenter Hopper HBM3e"
+      }
+    }
+  },
+  "Top6_EAGLE3_dk3_PLD": {
+    "ms_l4_measured": 18.65,
+    "ms_l40s_measured": 8.83,
+    "acc": 2.96,
+    "bytes_eff_mb": 4513.0,
+    "t_fixed_ms": 3.61,
+    "projections": {
+      "RTX 4060 8 GB": {
+        "bw_gbs": 272.0,
+        "step_ms": 20.2,
+        "tok_s": 146.5,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 8 GB (v15.1-HYPER 7.4 GiB)"
+      },
+      "NVIDIA L4 (Measured)": {
+        "bw_gbs": 300.0,
+        "step_ms": 18.65,
+        "tok_s": 158.7,
+        "kind": "measured",
+        "note": "Measured Hardware Anchor (12 GB Class)"
+      },
+      "RTX 3060 12 GB": {
+        "bw_gbs": 360.0,
+        "step_ms": 16.14,
+        "tok_s": 183.4,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 12 GB (GDDR6, 192-bit)"
+      },
+      "RTX 4070 / 4070S 12 GB": {
+        "bw_gbs": 504.0,
+        "step_ms": 12.56,
+        "tok_s": 235.6,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 12 GB (GDDR6X)"
+      },
+      "RTX 4070 Ti Super 16 GB": {
+        "bw_gbs": 672.0,
+        "step_ms": 10.32,
+        "tok_s": 286.8,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 16 GB (GDDR6X)"
+      },
+      "NVIDIA L40S (Measured)": {
+        "bw_gbs": 864.0,
+        "step_ms": 8.83,
+        "tok_s": 335.2,
+        "kind": "measured",
+        "note": "Measured Hardware Anchor (Ada)"
+      },
+      "RTX 4090 24 GB": {
+        "bw_gbs": 1008.0,
+        "step_ms": 8.08,
+        "tok_s": 366.2,
+        "kind": "roofline_calibrated",
+        "note": "Flagship Consumer 24 GB (GDDR6X)"
+      },
+      "RTX 5090 32 GB": {
+        "bw_gbs": 1792.0,
+        "step_ms": 6.13,
+        "tok_s": 483.3,
+        "kind": "roofline_calibrated",
+        "note": "Blackwell Consumer 32 GB (GDDR7)"
+      },
+      "NVIDIA H200 141 GB": {
+        "bw_gbs": 4800.0,
+        "step_ms": 4.55,
+        "tok_s": 651.0,
+        "kind": "roofline_calibrated",
+        "note": "Datacenter Hopper HBM3e"
+      }
+    }
+  },
+  "Top6_EAGLE3_dk5_PLD": {
+    "ms_l4_measured": 22.6,
+    "ms_l40s_measured": 10.36,
+    "acc": 3.34,
+    "bytes_eff_mb": 5625.2,
+    "t_fixed_ms": 3.85,
+    "projections": {
+      "RTX 4060 8 GB": {
+        "bw_gbs": 272.0,
+        "step_ms": 24.53,
+        "tok_s": 136.2,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 8 GB (v15.1-HYPER 7.4 GiB)"
+      },
+      "NVIDIA L4 (Measured)": {
+        "bw_gbs": 300.0,
+        "step_ms": 22.6,
+        "tok_s": 147.8,
+        "kind": "measured",
+        "note": "Measured Hardware Anchor (12 GB Class)"
+      },
+      "RTX 3060 12 GB": {
+        "bw_gbs": 360.0,
+        "step_ms": 19.47,
+        "tok_s": 171.5,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 12 GB (GDDR6, 192-bit)"
+      },
+      "RTX 4070 / 4070S 12 GB": {
+        "bw_gbs": 504.0,
+        "step_ms": 15.01,
+        "tok_s": 222.5,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 12 GB (GDDR6X)"
+      },
+      "RTX 4070 Ti Super 16 GB": {
+        "bw_gbs": 672.0,
+        "step_ms": 12.22,
+        "tok_s": 273.3,
+        "kind": "roofline_calibrated",
+        "note": "Consumer 16 GB (GDDR6X)"
+      },
+      "NVIDIA L40S (Measured)": {
+        "bw_gbs": 864.0,
+        "step_ms": 10.36,
+        "tok_s": 322.4,
+        "kind": "measured",
+        "note": "Measured Hardware Anchor (Ada)"
+      },
+      "RTX 4090 24 GB": {
+        "bw_gbs": 1008.0,
+        "step_ms": 9.43,
+        "tok_s": 354.2,
+        "kind": "roofline_calibrated",
+        "note": "Flagship Consumer 24 GB (GDDR6X)"
+      },
+      "RTX 5090 32 GB": {
+        "bw_gbs": 1792.0,
+        "step_ms": 6.99,
+        "tok_s": 477.9,
+        "kind": "roofline_calibrated",
+        "note": "Blackwell Consumer 32 GB (GDDR7)"
+      },
+      "NVIDIA H200 141 GB": {
+        "bw_gbs": 4800.0,
+        "step_ms": 5.02,
+        "tok_s": 665.2,
+        "kind": "roofline_calibrated",
+        "note": "Datacenter Hopper HBM3e"
+      }
+    }
+  }
+}
