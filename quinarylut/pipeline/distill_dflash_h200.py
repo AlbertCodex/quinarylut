@@ -61,12 +61,10 @@ def distill_dflash_h200(
 
     e3_dst = ckpt_path / "eagle3_mtp_v146.pt"
     e3_src = Path(f"{VOL_PATH}/qwen4_35b_v15_hf/eagle3_mtp_v146.pt")
-    if (not e3_dst.exists()) and e3_src.exists():
-        import shutil
-        shutil.copy2(e3_src, e3_dst)
+    e3_arg = str(e3_dst) if e3_dst.exists() else (str(e3_src) if e3_src.exists() else "auto")
 
     print(
-        f"[GPU] {gpu_name} | QuinaryLUT v15.1-HYPER Stage-4 HyperDFlash Distillation "
+        f"[GPU] {gpu_name} | QuinaryLUT v24/v15.1 Stage-4 HyperDFlash Distillation "
         f"(ckpt={ckpt_path}, onpolicy={n_onpolicy_prompts}x{gen_len}, steps={n_steps}, max_k={max_k})",
         flush=True,
     )
@@ -79,19 +77,26 @@ def distill_dflash_h200(
         use_gc_fwht_kv=True,
         use_xnor_kv=False,
         load_native_mtp=True,
-        eagle3_adapter_path="auto",
+        eagle3_adapter_path=e3_arg,
         dflash_path=None,
-        mtp_shortlist_k=32768,
+        mtp_shortlist_k=16384,
         max_spec_b=16,
         splitkv_splits=1,
         ple_mode="bf16",
         device="cuda",
     )
-    VOLUME.commit()
     tok = eng.tokenizer
 
-    # Build inverse mapping from real vocab ID -> shortlist row index (0..32767, or -1 if outside Top-32K!)
-    top_k_vocab = int(eng.lm_head.top_i8.shape[0])  # 32768
+    def fmt_chat_ids(prompt: str) -> list[int]:
+        msgs = [{"role": "user", "content": prompt}]
+        try:
+            ids = tok.apply_chat_template(msgs, tokenize=True, add_generation_prompt=True, enable_thinking=False)
+        except TypeError:
+            ids = tok.apply_chat_template(msgs, tokenize=True, add_generation_prompt=True)
+        return ids if isinstance(ids, list) else list(ids["input_ids"])
+
+    # Build inverse mapping from real vocab ID -> shortlist row index (0..16383, or -1 if outside Top-16K!)
+    top_k_vocab = int(eng.lm_head.top_i8.shape[0])
     vperm = eng.vocab_perm.to(device=device, dtype=torch.long)  # [248320]
     vocab_to_short = torch.full((eng.vocab_size,), -1, dtype=torch.long, device=device)
     vocab_to_short[vperm[:top_k_vocab]] = torch.arange(top_k_vocab, dtype=torch.long, device=device)
@@ -153,10 +158,11 @@ def distill_dflash_h200(
 
     tot_onpolicy_toks = 0
     for pi, prm in enumerate(prompts):
-        p_ids = tok.encode(prm, add_special_tokens=False)[:160]
+        # 60% Qwen4 Chat-Templated (exact production / Alibaba-Pro distribution!) + 40% raw continuation!
+        p_ids = (fmt_chat_ids(prm) if (pi % 5) < 3 else tok.encode(prm, add_special_tokens=False))[:180]
         if len(p_ids) < 8:
             continue
-        gen_ids, _, info = eng.generate_mtp_graphed(p_ids, max_new_tokens=gen_len, draft_k=5, reset=True, use_pld=True)
+        gen_ids, _, info = eng.generate_mtp_graphed(p_ids, max_new_tokens=gen_len, draft_k=4, reset=True, use_pld=True)
         if len(gen_ids) < max_k + 8:
             continue
         full_ids = p_ids + gen_ids
@@ -229,12 +235,12 @@ def distill_dflash_h200(
             tgt_tok[bi] = gpu_tok[ti][pos + 1 : pos + 1 + max_k]
         return h4_win, tok_win, ctx_mask, cur_h4, cur_tok, tgt_tok
 
-    # ---- 3. Train 2-Pass Parallel HyperDFlashDrafter on H200! ----
+    # ---- 3. Train 3-Layer L2-Resident (66 MiB < 96 MiB L40S L2!) Pos-Aware 2-Pass HyperDFlashDrafter! ----
     dflash = HyperDFlashDrafter(
         hc_hidden=eng.hc_hidden,
         hidden_size=eng.hidden_size,
         d_model=d_model,
-        n_layers=2,
+        n_layers=3,
         n_heads=8,
         d_ff=d_model * 2,
         max_k=max_k,
@@ -364,48 +370,69 @@ def distill_dflash_h200(
     VOLUME.commit()
     print(f"[SAVED] {out_file} ({out_file.stat().st_size / 1024**2:.1f} MiB)!", flush=True)
 
-    # ---- 4. Live H200 CUDA-Graphed Speed Benchmark (DFlash-8 vs Hybrid MTP1+DFlash vs MTP-5)! ----
+    # ---- 4. Live L40S CUDA-Graphed Speed Showdown on Exact Alibaba-Pro 3-Prompt Chat Suite (0-ULP Bit-Exact!) ----
     del gpu_h4, gpu_tok
     if eng.embed_w.device.type != "cuda":
         del emb_gpu
     torch.cuda.empty_cache()
 
     eng.dflash = dflash.to(device=device, dtype=torch.bfloat16).eval()
-    bench_prompts = [
-        "Write a clean Python implementation of a lock-free concurrent ring buffer with full type annotations and unit tests:\n```python\n",
-        "Prove step by step that for any integer n >= 1, the sum of cubes 1^3 + 2^3 + ... + n^3 equals (n(n+1)/2)^2, then write a Python verifier:\n",
+    speed_prompts = [
+        ("code_rbtree", fmt_chat_ids("Write a clean, complete Python Red-Black Tree with insert, rotate_left, rotate_right, and search.")),
+        ("math_proof", fmt_chat_ids("Prove step by step that the sum of cubes 1^3 + ... + n^3 equals (n(n+1)/2)^2, and give a Python verifier.")),
+        ("repo_edit", fmt_chat_ids(
+            "Refactor the following Python class to add thread-safe locking and LRU eviction, keeping the exact method names:\n"
+            "```python\nclass Cache:\n    def __init__(self, cap=128):\n        self.cap = cap\n        self.store = {}\n"
+            "    def get(self, key):\n        return self.store.get(key, None)\n"
+            "    def put(self, key, val):\n        self.store[key] = val\n```\n"
+        )),
     ]
-    p0_ids = tok.encode(bench_prompts[0], add_special_tokens=False)
-    p1_ids = tok.encode(bench_prompts[1], add_special_tokens=False)
-    b1_g0, b1_dt0 = eng.generate_b1_graphed(p0_ids, max_new_tokens=192, reset=True)
-    b1_g1, b1_dt1 = eng.generate_b1_graphed(p1_ids, max_new_tokens=192, reset=True)
-    b1_tps = round(0.5 * ((max(len(b1_g0) - 1, 1) / max(b1_dt0, 1e-6)) + (max(len(b1_g1) - 1, 1) / max(b1_dt1, 1e-6))), 1)
-    print(f"  [LIVE B1_CUDA_Graph          ] avg = {b1_tps:6.1f} tok/s (exact reference)", flush=True)
+    b1_refs: dict[str, list[int]] = {}
+    b1_tps_l, b1_ms_l = [], []
+    for pname, pids in speed_prompts:
+        gb1, dtb1 = eng.generate_b1_graphed(pids, max_new_tokens=200, reset=True)
+        b1_refs[pname] = gb1
+        ng = max(len(gb1) - 1, 1)
+        b1_tps_l.append(ng / max(dtb1, 1e-6))
+        b1_ms_l.append(1000.0 * dtb1 / ng)
+    b1_tps = round(sum(b1_tps_l) / len(b1_tps_l), 1)
+    print(f"  [LIVE B1_CUDA_Graph          ] avg = {b1_tps:6.1f} tok/s | step={sum(b1_ms_l)/len(b1_ms_l):.2f} ms (exact reference)", flush=True)
 
     bench_res: dict[str, Any] = {
-        "b1_graphed": {"avg_tok_s": b1_tps, "avg_acc": 1.0, "exact_vs_b1": True, "g0_head": b1_g0[:32]},
+        "b1_graphed": {"avg_tok_s": b1_tps, "peak_tok_s": round(max(b1_tps_l), 1), "avg_acc": 1.0, "exact_vs_b1": True},
     }
     for label, fn in (
-        ("mtp_dk5_pld", lambda p: eng.generate_mtp_graphed(p, max_new_tokens=192, draft_k=5, reset=True, use_pld=True)),
-        ("dflash_k7_1pass", lambda p: eng.generate_dflash_graphed(p, max_new_tokens=192, draft_k=7, refine=False, hybrid_mtp1=False, reset=True, use_pld=False)),
-        ("dflash_k7_2pass", lambda p: eng.generate_dflash_graphed(p, max_new_tokens=192, draft_k=7, refine=True, hybrid_mtp1=False, reset=True, use_pld=False)),
-        ("dflash_k7_2pass_pld", lambda p: eng.generate_dflash_graphed(p, max_new_tokens=192, draft_k=7, refine=True, hybrid_mtp1=False, reset=True, use_pld=True)),
-        ("hybrid_mtp1_dflash7_pld", lambda p: eng.generate_dflash_graphed(p, max_new_tokens=192, draft_k=7, refine=True, hybrid_mtp1=True, reset=True, use_pld=True)),
-        ("dflash_k11_2pass_pld", lambda p: eng.generate_dflash_graphed(p, max_new_tokens=192, draft_k=11, refine=True, hybrid_mtp1=False, reset=True, use_pld=True)),
+        ("eagle3_dk3_pld", lambda p: eng.generate_mtp_graphed(p, max_new_tokens=200, draft_k=3, reset=True, use_pld=True)),
+        ("eagle3_dk4_pld", lambda p: eng.generate_mtp_graphed(p, max_new_tokens=200, draft_k=4, reset=True, use_pld=True)),
+        ("eagle3_dk5_pld", lambda p: eng.generate_mtp_graphed(p, max_new_tokens=200, draft_k=5, reset=True, use_pld=True)),
+        ("dflash_k4_2pass_pld", lambda p: eng.generate_dflash_graphed(p, max_new_tokens=200, draft_k=4, refine=True, hybrid_mtp1=False, reset=True, use_pld=True)),
+        ("dflash_k5_2pass_pld", lambda p: eng.generate_dflash_graphed(p, max_new_tokens=200, draft_k=5, refine=True, hybrid_mtp1=False, reset=True, use_pld=True)),
+        ("dflash_k7_2pass_pld", lambda p: eng.generate_dflash_graphed(p, max_new_tokens=200, draft_k=7, refine=True, hybrid_mtp1=False, reset=True, use_pld=True)),
+        ("hybrid_mtp1_dflash4_pld", lambda p: eng.generate_dflash_graphed(p, max_new_tokens=200, draft_k=4, refine=True, hybrid_mtp1=True, reset=True, use_pld=True)),
+        ("hybrid_mtp1_dflash5_pld", lambda p: eng.generate_dflash_graphed(p, max_new_tokens=200, draft_k=5, refine=True, hybrid_mtp1=True, reset=True, use_pld=True)),
+        ("hybrid_mtp1_dflash7_pld", lambda p: eng.generate_dflash_graphed(p, max_new_tokens=200, draft_k=7, refine=True, hybrid_mtp1=True, reset=True, use_pld=True)),
+        ("dflash_k11_2pass_pld", lambda p: eng.generate_dflash_graphed(p, max_new_tokens=200, draft_k=11, refine=True, hybrid_mtp1=False, reset=True, use_pld=True)),
     ):
-        g0, dt0, i0 = fn(p0_ids)
-        g1, dt1, i1 = fn(p1_ids)
-        avg_tps = round(0.5 * (i0["tok_s"] + i1["tok_s"]), 1)
-        avg_acc = round(0.5 * (i0["avg_tok_per_step"] + i1["avg_tok_per_step"]), 2)
-        ex0 = (g0 == b1_g0)
-        ex1 = (g1 == b1_g1)
+        tps_l, acc_l, ms_l = [], [], []
+        all_ex = True
+        per_p = {}
+        for pname, pids in speed_prompts:
+            go, _, inf = fn(pids)
+            ex = (go == b1_refs[pname])
+            all_ex = all_ex and ex
+            tps_l.append(inf["tok_s"]); acc_l.append(inf["avg_tok_per_step"]); ms_l.append(inf["step_ms"])
+            per_p[pname] = inf["tok_s"]
+        avg_tps = round(sum(tps_l) / len(tps_l), 1)
+        pk_tps = round(max(tps_l), 1)
+        avg_acc = round(sum(acc_l) / len(acc_l), 2)
+        avg_ms = round(sum(ms_l) / len(ms_l), 2)
         bench_res[label] = {
-            "avg_tok_s": avg_tps, "avg_acc": avg_acc, "exact_vs_b1": (ex0 and ex1),
-            "p0": i0, "p1": i1, "g0_head": g0[:32],
+            "avg_tok_s": avg_tps, "peak_tok_s": pk_tps, "avg_acc": avg_acc, "avg_step_ms": avg_ms,
+            "exact_vs_b1": all_ex, "per_prompt_tok_s": per_p,
         }
         print(
-            f"  [LIVE {label:24s}] avg = {avg_tps:6.1f} tok/s | acc = {avg_acc:.2f} tok/step | "
-            f"step_ms = {i0['step_ms']}/{i1['step_ms']} | exact_vs_b1={ex0 and ex1}",
+            f"  [LIVE {label:24s}] avg = {avg_tps:6.1f} tok/s (peak {pk_tps:6.1f}) | acc = {avg_acc:.2f} tok/step | "
+            f"step = {avg_ms:.2f} ms | exact_vs_b1={all_ex}",
             flush=True,
         )
 
@@ -415,6 +442,29 @@ def distill_dflash_h200(
         print(f"[PARITY WARN] Modes differing from B=1: {mismatches} (check DeltaNet need_fb threshold!)", flush=True)
     else:
         print("[PARITY OK] ALL DFlash, Hybrid & MTP modes 100% BIT-EXACT GREEDY IDENTICAL to B=1!!", flush=True)
+
+    # Also measure Top-6 MoE Turbo + HyperDFlash (reported strictly separately as non-bit-exact Turbo mode!)
+    if eng.is_v151_hyper:
+        eng.set_active_top_k(6)
+        for t6_lbl, t6_fn in (
+            ("top6_dflash_k5_pld", lambda p: eng.generate_dflash_graphed(p, max_new_tokens=200, draft_k=5, refine=True, hybrid_mtp1=False, reset=True, use_pld=True)),
+            ("top6_hybrid_mtp1_dflash5_pld", lambda p: eng.generate_dflash_graphed(p, max_new_tokens=200, draft_k=5, refine=True, hybrid_mtp1=True, reset=True, use_pld=True)),
+        ):
+            tps_l, acc_l, ms_l = [], [], []
+            for pname, pids in speed_prompts:
+                _, _, inf = t6_fn(pids)
+                tps_l.append(inf["tok_s"]); acc_l.append(inf["avg_tok_per_step"]); ms_l.append(inf["step_ms"])
+            bench_res[t6_lbl] = {
+                "avg_tok_s": round(sum(tps_l) / len(tps_l), 1), "peak_tok_s": round(max(tps_l), 1),
+                "avg_acc": round(sum(acc_l) / len(acc_l), 2), "avg_step_ms": round(sum(ms_l) / len(ms_l), 2),
+                "exact_vs_b1": False,
+            }
+            print(
+                f"  [LIVE {t6_lbl:28s}] avg = {bench_res[t6_lbl]['avg_tok_s']:6.1f} tok/s (peak {bench_res[t6_lbl]['peak_tok_s']:6.1f}) | "
+                f"acc = {bench_res[t6_lbl]['avg_acc']:.2f} tok/step | step = {bench_res[t6_lbl]['avg_step_ms']:.2f} ms (Top-6 Turbo)",
+                flush=True,
+            )
+        eng.set_active_top_k(8)
 
     tot_sec = round(time.perf_counter() - t0, 1)
     _record_spend("distill_dflash_l40s", "L40S", tot_sec)

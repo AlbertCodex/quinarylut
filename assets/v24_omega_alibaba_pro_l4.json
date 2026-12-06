@@ -1,0 +1,107 @@
+{
+  "suite": "QuinaryLUT_AlibabaPro_HumanBench_v1",
+  "comparison_protocol": {
+    "base_model": "Qwen/Qwen4-35B-A3B",
+    "chat_template": "Qwen4 default (enable_thinking=False)",
+    "decoding": "Deterministic Greedy (temperature=0.0, 0-ULP bit-exact vs B=1); CBSC-5 reported separately",
+    "gpu_measured": "NVIDIA L4",
+    "vram_allocated_gib": 11.111,
+    "vram_reserved_gib": 11.211,
+    "cold_load_sec": 72.04,
+    "max_seq_len": 65536,
+    "zero_ppl_policy": true
+  },
+  "ckpt": "qwen4_35b_v24_omega",
+  "speed": {
+    "B1_CUDA_Graph": {
+      "avg_tok_s": 68.9,
+      "peak_tok_s": 69.2,
+      "avg_acc": 1.0,
+      "avg_step_ms": 14.51,
+      "exact": true
+    },
+    "EAGLE3_dk3": {
+      "avg_tok_s": 136.0,
+      "peak_tok_s": 138.6,
+      "avg_acc": 2.87,
+      "avg_step_ms": 21.11,
+      "exact": true,
+      "per_prompt_tok_s": {
+        "code_rbtree": 138.6,
+        "math_proof": 133.8,
+        "repo_edit": 135.6
+      }
+    },
+    "EAGLE3_dk3_PLD": {
+      "avg_tok_s": 137.2,
+      "peak_tok_s": 139.1,
+      "avg_acc": 2.87,
+      "avg_step_ms": 20.93,
+      "exact": true,
+      "per_prompt_tok_s": {
+        "code_rbtree": 134.7,
+        "math_proof": 139.1,
+        "repo_edit": 137.8
+      }
+    },
+    "EAGLE3_dk5": {
+      "avg_tok_s": 120.8,
+      "peak_tok_s": 125.0,
+      "avg_acc": 3.24,
+      "avg_step_ms": 26.77,
+      "exact": true,
+      "per_prompt_tok_s": {
+        "code_rbtree": 123.8,
+        "math_proof": 113.6,
+        "repo_edit": 125.0
+      }
+    },
+    "EAGLE3_dk5_PLD": {
+      "avg_tok_s": 125.1,
+      "peak_tok_s": 129.6,
+      "avg_acc": 3.32,
+      "avg_step_ms": 26.54,
+      "exact": true,
+      "per_prompt_tok_s": {
+        "code_rbtree": 123.5,
+        "math_proof": 122.1,
+        "repo_edit": 129.6
+      }
+    },
+    "Top6_EAGLE3_dk3_PLD": {
+      "avg_tok_s": 143.8,
+      "peak_tok_s": 153.1,
+      "avg_acc": 2.93,
+      "avg_step_ms": 20.41,
+      "exact": false
+    },
+    "Top6_EAGLE3_dk5_PLD": {
+      "avg_tok_s": 130.5,
+      "peak_tok_s": 140.5,
+      "avg_acc": 3.32,
+      "avg_step_ms": 25.48,
+      "exact": false
+    }
+  },
+  "long_context": {
+    "ctx_32k": {
+      "prompt_toks": 32797,
+      "prefill_s": 95.0,
+      "hits": 8,
+      "total": 8,
+      "xnor_asdc_tok_s": 84.4,
+      "acc": 2.61,
+      "step_ms": 30.89
+    },
+    "ctx_60k": {
+      "prompt_toks": 61568,
+      "prefill_s": 182.1,
+      "hits": 8,
+      "total": 8,
+      "xnor_asdc_tok_s": 86.6,
+      "acc": 2.76,
+      "step_ms": 31.83
+    }
+  },
+  "total_sec": 401.4
+}

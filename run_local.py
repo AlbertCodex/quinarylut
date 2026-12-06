@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
-"""QuinaryLUT v15.1-HYPER — Local 8 GB+ Consumer GPU Runner (CLI Chat, Single-Prompt & Live Benchmark).
+"""QuinaryLUT v16 Stable (12 GB Class) & v15.1-HYPER (8 GB Class) — Local Consumer GPU Runner.
 
-Runs 57B `Qwen/Qwen4-35B-A3B` (`7.38 GiB` `.qlut15` single-arena, ALL 256 routed experts on-GPU,
-ZERO CPU expert offload!) on consumer NVIDIA GPUs (RTX 4060 8 GB, RTX 4070 12 GB, RTX 4090 24 GB,
-L4 / L40S / H200) with ~4-5s cold GPU load and zero-RAM `ple_mode="mmap"`!
+Runs 57B `Qwen/Qwen4-35B-A3B` (`.qlut15` single-arena, ALL 256 routed experts on-GPU,
+ZERO CPU expert offload!) on consumer NVIDIA GPUs (RTX 4060 8 GB, RTX 3060/4070 12 GB,
+RTX 4090 24 GB, L4 / L40S / H200) with `Split-K Zero-Dep` CUDA and zero-RAM `ple_mode="mmap"`.
 
-Quickstart (8 GB GPU + 16 GB System RAM):
+Quickstart — 12 GB+ GPUs (QuinaryLUT v16 Stable, 10.55 GiB, 0-TRAIN):
     python run_local.py \\
-        --model-dir /path/to/Qwen4-35B-A3B \\
-        --ckpt-dir  /path/to/Qwen4-35B-A3B-QuinaryLUT-v15 \\
-        --ple-mode  mmap \\
-        --mode      dflash
+        --hf-ckpt-repo  albert1041/Qwen4-35B-A3B-QuinaryLUT-v16 \\
+        --model-dir     /path/to/Qwen4-35B-A3B \\
+        --ple-mode      mmap \\
+        --max-seq       65536 \\
+        --mode          eagle3 --draft-k 3
 
-Quickstart (Auto-download weights from HuggingFace):
+Quickstart — 8 GB GPUs (QuinaryLUT v15.1-HYPER, 7.38 GiB):
     python run_local.py \\
         --hf-ckpt-repo  albert1041/Qwen4-35B-A3B-QuinaryLUT-v15 \\
         --model-dir     /path/to/Qwen4-35B-A3B \\
-        --ple-mode      mmap
+        --ple-mode      mmap \\
+        --max-seq       16384 \\
+        --mode          eagle3 --draft-k 3
 """
 
 from __future__ import annotations

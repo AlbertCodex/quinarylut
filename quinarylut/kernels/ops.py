@@ -854,11 +854,11 @@ def load_v145_qwen4_ext() -> Any:
     src_path = Path(__file__).resolve().parent / "csrc" / "qlut_v145_qwen4_ops.cu"
     build_dir: str | None = None
     if Path("/vol").exists():
-        bd = Path(f"/vol/torch_ext_cache/qlut_v145_q4_5_{sm_tag}")
+        bd = Path(f"/vol/torch_ext_cache/qlut_v145_q4_v31_{sm_tag}")
         bd.mkdir(parents=True, exist_ok=True)
         build_dir = str(bd)
 
-    ext_name = f"quinarylut_v145_q4_5_{sm_tag}"
+    ext_name = f"quinarylut_v145_q4_v31_{sm_tag}"
     cached = _try_load_cached_so(build_dir, ext_name)
     if cached is not None:
         _EXT_V145_Q4 = cached
@@ -1789,11 +1789,11 @@ def load_v151_hyper_ext() -> Any:
     src_path = Path(__file__).resolve().parent / "csrc" / "qlut_v151_hyper.cu"
     build_dir: str | None = None
     if Path("/vol").exists():
-        bd = Path(f"/vol/torch_ext_cache/qlut_v151_hyper_v1_{sm_tag}")
+        bd = Path(f"/vol/torch_ext_cache/qlut_v151_hyper_v31_{sm_tag}")
         bd.mkdir(parents=True, exist_ok=True)
         build_dir = str(bd)
 
-    ext_name = f"quinarylut_v151_hyper_v1_{sm_tag}"
+    ext_name = f"quinarylut_v151_hyper_v31_{sm_tag}"
     cached = _try_load_cached_so(build_dir, ext_name)
     if cached is not None:
         _EXT_V151_HYPER = cached

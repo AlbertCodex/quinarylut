@@ -38,10 +38,15 @@ __device__ __forceinline__ uint4 ldg_cs_u4(const uint4* ptr) {
 }
 
 __device__ __forceinline__ void unpack4_i8(uint32_t w4, float wf[4]) {
-    wf[0] = static_cast<float>(static_cast<int8_t>(w4 & 0xFFu));
-    wf[1] = static_cast<float>(static_cast<int8_t>((w4 >> 8) & 0xFFu));
-    wf[2] = static_cast<float>(static_cast<int8_t>((w4 >> 16) & 0xFFu));
-    wf[3] = static_cast<float>(static_cast<int8_t>((w4 >> 24) & 0xFFu));
+    // Zero-I2F IEEE-754 magic-exponent bit-hack (100.000% bit-exact for all int8 in [-128..127]!)
+    // Uses full-rate PRMT + FADD pipes instead of 1/8-rate Ada SFU I2F.S8!
+    const uint32_t u4 = w4 ^ 0x80808080u;
+    constexpr uint32_t MAGIC_HI = 0x4B000000u;  // 8388608.0f
+    constexpr float BIAS = 8388736.0f;          // 8388608.0f + 128.0f
+    wf[0] = __uint_as_float(__byte_perm(u4, MAGIC_HI, 0x7650)) - BIAS;
+    wf[1] = __uint_as_float(__byte_perm(u4, MAGIC_HI, 0x7651)) - BIAS;
+    wf[2] = __uint_as_float(__byte_perm(u4, MAGIC_HI, 0x7652)) - BIAS;
+    wf[3] = __uint_as_float(__byte_perm(u4, MAGIC_HI, 0x7653)) - BIAS;
 }
 
 __device__ __forceinline__ void unpack16_i8(uint4 w16, float wf[16]) {

@@ -1299,6 +1299,7 @@ class V145EngineQwen4:
         self.cur_pos = 0
         self.last_h4 = None
         self._pld = None
+        self._kv_tokens: list[int] = []
 
     def _embed(self, tok_ids: torch.Tensor) -> torch.Tensor:
         if self.embed_uva_ok:
@@ -2005,6 +2006,12 @@ class V145EngineQwen4:
         assert last_h4 is not None
         self.cur_pos = start_pos + S
         self.last_h4 = last_h4.clone()
+        if not hasattr(self, "_kv_tokens") or start_pos == 0:
+            self._kv_tokens = list(new_tokens)
+        elif len(self._kv_tokens) == start_pos:
+            self._kv_tokens.extend(new_tokens)
+        else:
+            self._kv_tokens = []
         first_tok = int(self._lm_head_argmax(self._final_mix(self.last_h4), shortlist=False).item())
         return self.last_h4, first_tok
 
@@ -2207,6 +2214,255 @@ class V145EngineQwen4:
             "eagle3": self.eagle3_enabled,
         }
         return gen, dt, info
+
+    @torch.inference_mode()
+    def stream_mtp_graphed(
+        self,
+        prompt_ids: list[int],
+        max_new_tokens: int = 4096,
+        *,
+        draft_k: int = 3,
+        use_pld: bool = True,
+        pld_min_ngram: int = 5,
+        prefill_chunk: int = 16,
+        xnor_threshold: int = 8192,
+        reuse_prefix: bool = True,
+        thinking_budget: int | None = None,
+        in_think_init: bool = False,
+        think_end_id: int = 248069,
+        think_close_ids: tuple[int, ...] = (248069, 198),
+        stop_token_ids: set[int] | None = None,
+    ):
+        """Real-time streaming 0-ULP EAGLE-3 + PLD speculative generator with automatic prefix KV reuse & 128K XNOR-ASDC."""
+        B = draft_k + 1
+        self.capture_mtp_graphs(draft_k)
+        if self.use_xnor_kv:
+            self.capture_xnor_verify_graph(B)
+        mg = self._g_mtp_chain[draft_k]
+        vg_dense = self._g_verify[B]
+        vg_xnor = self._g_verify_xnor.get(B) if self.use_xnor_kv else None
+
+        eos_set = set(self.eos_ids)
+        if stop_token_ids:
+            eos_set |= set(stop_token_ids)
+
+        kv_toks: list[int] = getattr(self, "_kv_tokens", [])
+        can_reuse = (
+            reuse_prefix
+            and len(kv_toks) >= 32
+            and len(kv_toks) == self.cur_pos
+            and len(prompt_ids) > len(kv_toks)
+            and prompt_ids[: len(kv_toks)] == kv_toks
+        )
+        t_pf0 = time.perf_counter()
+        if can_reuse:
+            cached_prefix = len(kv_toks)
+            last_h4, cur_tok = self.append_prefill(
+                prompt_ids[cached_prefix:], chunk_size=prefill_chunk, update_mtp_kv=True
+            )
+        else:
+            cached_prefix = 0
+            last_h4, cur_tok = self.prefill(
+                prompt_ids, chunk_size=prefill_chunk, update_mtp_kv=True
+            )
+        torch.cuda.synchronize()
+        pf_ms = round(1000.0 * (time.perf_counter() - t_pf0), 1)
+
+        pld: PromptLookupDrafter | None = None
+        if use_pld:
+            if (not can_reuse) or self._pld is None or self._pld.min_ngram != pld_min_ngram:
+                self._pld = PromptLookupDrafter(min_ngram=pld_min_ngram, max_ngram=10)
+                self._pld.extend(prompt_ids)
+            else:
+                self._pld.extend(prompt_ids[cached_prefix:])
+            pld = self._pld
+            pld.extend([cur_tok])
+
+        off_mtp = torch.arange(draft_k, dtype=torch.long, device=self.device)
+        off_ver = torch.arange(B, dtype=torch.long, device=self.device)
+
+        in_think = bool(in_think_init)
+        think_toks = 0
+        generated_count = 1
+        steps = 0
+        total_acc = 0
+        pld_steps = 0
+
+        if in_think:
+            if cur_tok == think_end_id:
+                in_think = False
+            else:
+                think_toks += 1
+
+        t_gen = time.perf_counter()
+        yield [cur_tok], {
+            "prefill_ms": pf_ms,
+            "cached_prefix": cached_prefix,
+            "prompt_tokens": len(prompt_ids),
+            "generated_tokens": generated_count,
+            "tok_s": 0.0,
+            "avg_tok_per_step": 1.0,
+            "done": (cur_tok in eos_set) or (generated_count >= max_new_tokens),
+            "finish_reason": "stop" if cur_tok in eos_set else ("length" if generated_count >= max_new_tokens else None),
+        }
+        if cur_tok in eos_set or generated_count >= max_new_tokens:
+            return
+
+        while generated_count < max_new_tokens and cur_tok not in eos_set:
+            # Optional graceful thinking_budget cap: close <think> cleanly and keep generating answer!
+            if in_think and thinking_budget is not None and think_toks >= thinking_budget:
+                # Commit current pending token + </think>\n into live KV/DeltaNet/MTP state!
+                inject_seq = [cur_tok] + list(think_close_ids)
+                if self.cur_pos + len(inject_seq) + B >= self.max_seq_len:
+                    break
+                last_h4, cur_tok = self.append_prefill(inject_seq, chunk_size=len(inject_seq), update_mtp_kv=True)
+                if pld is not None:
+                    pld.extend(list(think_close_ids) + [cur_tok])
+                in_think = False
+                emitted_inj = list(think_close_ids) + [cur_tok]
+                generated_count += len(emitted_inj)
+                elapsed = max(time.perf_counter() - t_gen, 1e-6)
+                done_now = (cur_tok in eos_set) or (generated_count >= max_new_tokens)
+                yield emitted_inj, {
+                    "prefill_ms": pf_ms,
+                    "cached_prefix": cached_prefix,
+                    "prompt_tokens": len(prompt_ids),
+                    "generated_tokens": generated_count,
+                    "tok_s": round(max(generated_count - 1, 1) / elapsed, 1),
+                    "avg_tok_per_step": round(total_acc / max(steps, 1), 2),
+                    "done": done_now,
+                    "finish_reason": "stop" if cur_tok in eos_set else ("length" if generated_count >= max_new_tokens else None),
+                }
+                if done_now:
+                    break
+                continue
+
+            pos = self.cur_pos
+            if pos + B >= self.max_seq_len:
+                break
+
+            use_xnor_step = bool(vg_xnor is not None and pos >= xnor_threshold)
+            vg = vg_xnor if use_xnor_step else vg_dense
+
+            pld_drafts = pld.draft(draft_k) if pld is not None else []
+            used_pld = len(pld_drafts) == draft_k
+
+            if used_pld:
+                pld_steps += 1
+                draft_list = [cur_tok] + pld_drafts
+                vg["tok_in"].copy_(torch.tensor(draft_list, dtype=torch.long, device=self.device))
+            else:
+                mg["h4_in"].copy_(last_h4)
+                mg["tok_in"].fill_(cur_tok)
+                mg["mtp_pos"].copy_(off_mtp + (pos - 1))
+                mg["graph"].replay()
+                draft_list = mg["draft_toks"].tolist()
+                vg["tok_in"].copy_(mg["draft_toks"])
+
+            ple_snap = self.cpu_ple.snapshot() if self.cpu_ple is not None else None
+            if self.cpu_ple is not None:
+                vg["ple_in"].copy_(self.cpu_ple.step_batch_pinned(draft_list), non_blocking=True)
+
+            vg["pos_in"].copy_(off_ver + pos)
+            vg["graph"].replay()
+            p_list = vg["preds"].tolist()
+            h4_out = vg["h4_out"]
+
+            drafts = draft_list[1:]
+            n_match = 0
+            for j in range(draft_k):
+                if p_list[j] == drafts[j]:
+                    n_match += 1
+                else:
+                    break
+            raw_new = drafts[:n_match] + [int(p_list[n_match])]
+
+            kept: list[int] = []
+            stopped = False
+            finish_reason: str | None = None
+            for tk in raw_new:
+                kept.append(tk)
+                if in_think:
+                    if tk == think_end_id:
+                        in_think = False
+                    else:
+                        think_toks += 1
+                if tk in eos_set:
+                    stopped = True
+                    finish_reason = "stop"
+                    break
+                if generated_count + len(kept) >= max_new_tokens:
+                    stopped = True
+                    finish_reason = "length"
+                    break
+            T_acc = len(kept)
+            n_match_eff = T_acc - 1
+            next_tok = kept[-1]
+
+            if T_acc < B:
+                v14_deltanet_rollback_all(
+                    self.conv_states, self.conv_backup, self.conv_hist, self.rec_states,
+                    self.rb_k, self.rb_delta, self.rb_decay, self.rb_fb_states, self.rb_fb_slot,
+                    T_total=B, T_acc=T_acc,
+                )
+                if self.ple_conv_backup is not None and self.ple_conv_hist is not None:
+                    v145_ple_conv_rollback(self.ple_conv_state, self.ple_conv_backup, self.ple_conv_hist, T_acc=T_acc)
+                if self.cpu_ple is not None and ple_snap is not None:
+                    self.cpu_ple.restore(*ple_snap)
+                    self.cpu_ple.advance_ids(draft_list[:T_acc])
+
+            if used_pld:
+                h_cat = torch.cat([last_h4, h4_out[:n_match_eff]], dim=0) if n_match_eff > 0 else last_h4
+                t_cat = torch.tensor(draft_list[: 1 + n_match_eff], dtype=torch.long, device=self.device)
+                p_cat = torch.arange(pos - 1, pos + n_match_eff, dtype=torch.long, device=self.device)
+                ns = int(t_cat.shape[0])
+                if ns in self._g_mtp_sync:
+                    sg = self._g_mtp_sync[ns]
+                    sg["h_in"].copy_(h_cat); sg["t_in"].copy_(t_cat); sg["p_in"].copy_(p_cat)
+                    sg["graph"].replay()
+                else:
+                    self._mtp_forward_step(h_cat, t_cat, p_cat, kv_only=True)
+            elif n_match_eff > 0:
+                sg = self._g_mtp_sync.get(n_match_eff)
+                if sg is not None:
+                    sg["h_in"].copy_(h4_out[:n_match_eff])
+                    sg["t_in"].copy_(vg["tok_in"][1 : 1 + n_match_eff])
+                    sg["p_in"].copy_(off_ver[:n_match_eff] + pos)
+                    sg["graph"].replay()
+                else:
+                    t_m = torch.tensor(drafts[:n_match_eff], dtype=torch.long, device=self.device)
+                    p_m = torch.arange(pos, pos + n_match_eff, dtype=torch.long, device=self.device)
+                    self._mtp_forward_step(h4_out[:n_match_eff], t_m, p_m, kv_only=True)
+
+            last_h4 = h4_out[n_match_eff : n_match_eff + 1].clone()
+            self.last_h4 = last_h4
+            self.cur_pos = pos + T_acc
+            if len(self._kv_tokens) == pos:
+                self._kv_tokens.extend(draft_list[:T_acc])
+            else:
+                self._kv_tokens = []
+            steps += 1
+            total_acc += T_acc
+            generated_count += T_acc
+            if pld is not None:
+                pld.extend(kept)
+            cur_tok = next_tok
+
+            elapsed = max(time.perf_counter() - t_gen, 1e-6)
+            yield kept, {
+                "prefill_ms": pf_ms,
+                "cached_prefix": cached_prefix,
+                "prompt_tokens": len(prompt_ids),
+                "generated_tokens": generated_count,
+                "tok_s": round(max(generated_count - 1, 1) / elapsed, 1),
+                "avg_tok_per_step": round(total_acc / max(steps, 1), 2),
+                "pld_steps": pld_steps,
+                "xnor_active": use_xnor_step,
+                "done": stopped,
+                "finish_reason": finish_reason,
+            }
+            if stopped:
+                break
 
     # =========================================================================
     # v15.1 LONG-CONTEXT CUDA-GRAPHED XNOR+ASDC SPECULATIVE DECODE (128K-256K @ 300+ TOK/S!)
@@ -2705,6 +2961,8 @@ class V145EngineQwen4:
             self._g_b1 = None
             self._g_verify.clear()
             self._g_verify_xnor.clear()
+            self._g_prefill_xnor.clear()
+            self._kv_tokens = []
 
     @torch.inference_mode()
     def capture_dflash_graphs(self, draft_k: int = 8, *, refine: bool = True, hybrid_mtp1: bool = False) -> None:

@@ -124,8 +124,9 @@ class HyperDFlashDrafter(nn.Module):
         self.proj_emb = nn.Linear(hidden_size, d_model, bias=False)
         self.norm_ctx = _RMSNorm(d_model)
 
-        # Learnable slot queries + Pass-2 self-conditioning token embedding projector
+        # Learnable slot queries, rolling context relative-position embeddings, & Pass-2 self-conditioning projector
         self.slot_emb = nn.Parameter(torch.randn(max_k, d_model) * 0.02)
+        self.ctx_pos_emb = nn.Parameter(torch.randn(1, ctx_win, d_model) * 0.02)
         self.refine_emb_proj = nn.Linear(hidden_size, d_model, bias=False)
         self.refine_gate = nn.Parameter(torch.full((1, max_k, d_model), 0.5))
 
@@ -154,8 +155,9 @@ class HyperDFlashDrafter(nn.Module):
         if shifted_draft_emb is not None:
             ref_feat = self.refine_emb_proj(self.norm_emb(shifted_draft_emb))
             z = z + self.refine_gate[:, :draft_k, :] * ref_feat
+        ctx_pos = ctx_buf + self.ctx_pos_emb[:, -ctx_buf.shape[1]:, :]
         for blk in self.blocks:
-            z = blk(z, ctx_buf, ctx_mask=ctx_mask)
+            z = blk(z, ctx_pos, ctx_mask=ctx_mask)
         return self.final_norm(self.proj_out(self.norm_out(z)))
 
     def config_dict(self) -> dict[str, Any]:
@@ -172,7 +174,7 @@ class HyperDFlashDrafter(nn.Module):
 
     def save_checkpoint(self, path: str | Path, extra: dict[str, Any] | None = None) -> None:
         payload = {
-            "format": "hyper_dflash_v1",
+            "format": "hyper_dflash_v2_pos",
             "config": self.config_dict(),
             "state_dict": {k: v.detach().to(torch.bfloat16).cpu() for k, v in self.state_dict().items()},
             "extra": dict(extra or {}),
@@ -185,6 +187,9 @@ class HyperDFlashDrafter(nn.Module):
     ) -> tuple["HyperDFlashDrafter", dict[str, Any]]:
         ckpt = torch.load(Path(path), map_location="cpu", weights_only=True)
         model = cls(**ckpt["config"])
-        model.load_state_dict(ckpt["state_dict"], strict=True)
+        sd = dict(ckpt["state_dict"])
+        if "ctx_pos_emb" not in sd:
+            sd["ctx_pos_emb"] = torch.zeros_like(model.ctx_pos_emb)
+        model.load_state_dict(sd, strict=True)
         model = model.to(device=device, dtype=dtype).eval()
         return model, dict(ckpt.get("extra", {}))

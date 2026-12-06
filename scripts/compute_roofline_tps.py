@@ -31,8 +31,9 @@ BW_L4 = 300.0     # NVIDIA L4 GDDR6 (measured)
 BW_L40S = 864.0   # NVIDIA L40S GDDR6 (measured)
 
 TARGET_GPUS: list[tuple[str, float, str]] = [
-    ("RTX 4060 8 GB", 272.0, "Consumer 8 GB (GDDR6, 128-bit)"),
-    ("NVIDIA L4 (Measured)", 300.0, "Measured Hardware Anchor (8 GB Class)"),
+    ("RTX 4060 8 GB", 272.0, "Consumer 8 GB (v15.1-HYPER 7.4 GiB)"),
+    ("NVIDIA L4 (Measured)", 300.0, "Measured Hardware Anchor (12 GB Class)"),
+    ("RTX 3060 12 GB", 360.0, "Consumer 12 GB (GDDR6, 192-bit)"),
     ("RTX 4070 / 4070S 12 GB", 504.0, "Consumer 12 GB (GDDR6X)"),
     ("RTX 4070 Ti Super 16 GB", 672.0, "Consumer 16 GB (GDDR6X)"),
     ("NVIDIA L40S (Measured)", 864.0, "Measured Hardware Anchor (Ada)"),
@@ -85,7 +86,7 @@ def fit_roofline_mode(ms_l4: float, ms_l40s: float, acc: float) -> dict[str, Any
 
 def compute_all(l4_json: dict[str, Any], l40s_json: dict[str, Any]) -> dict[str, Any]:
     s4 = l4_json.get("speed", {})
-    s40 = l40s_json.get("speed", {})
+    s40 = l40s_json.get("speed") or l40s_json.get("speed_after_v31_native_e3", {})
     out: dict[str, Any] = {}
     for mode in s40:
         if mode not in s4:

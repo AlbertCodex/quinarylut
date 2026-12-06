@@ -1,0 +1,283 @@
+{
+  "suite": "QuinaryLUT_AlibabaPro_HumanBench_v1",
+  "comparison_protocol": {
+    "base_model": "Qwen/Qwen4-35B-A3B",
+    "chat_template": "Qwen4 default (enable_thinking=False)",
+    "decoding": "Deterministic Greedy (temperature=0.0, 0-ULP bit-exact vs B=1); CBSC-5 reported separately",
+    "gpu_measured": "NVIDIA L40S",
+    "vram_allocated_gib": 11.533,
+    "vram_reserved_gib": 11.631,
+    "cold_load_sec": 45.93,
+    "max_seq_len": 133120,
+    "zero_ppl_policy": true
+  },
+  "ckpt": "qwen4_35b_v24_omega",
+  "speed": {
+    "B1_CUDA_Graph": {
+      "avg_tok_s": 127.5,
+      "peak_tok_s": 128.2,
+      "avg_acc": 1.0,
+      "avg_step_ms": 7.85,
+      "exact": true
+    },
+    "EAGLE3_dk3": {
+      "avg_tok_s": 259.0,
+      "peak_tok_s": 273.9,
+      "avg_acc": 2.69,
+      "avg_step_ms": 10.38,
+      "exact": true,
+      "per_prompt_tok_s": {
+        "code_rbtree": 273.9,
+        "math_proof": 267.8,
+        "repo_edit": 235.3
+      }
+    },
+    "EAGLE3_dk3_PLD": {
+      "avg_tok_s": 262.3,
+      "peak_tok_s": 275.1,
+      "avg_acc": 2.7,
+      "avg_step_ms": 10.3,
+      "exact": true,
+      "per_prompt_tok_s": {
+        "code_rbtree": 274.5,
+        "math_proof": 275.1,
+        "repo_edit": 237.4
+      }
+    },
+    "EAGLE3_dk5": {
+      "avg_tok_s": 222.2,
+      "peak_tok_s": 237.9,
+      "avg_acc": 2.89,
+      "avg_step_ms": 12.98,
+      "exact": true,
+      "per_prompt_tok_s": {
+        "code_rbtree": 237.9,
+        "math_proof": 226.5,
+        "repo_edit": 202.2
+      }
+    },
+    "EAGLE3_dk5_PLD": {
+      "avg_tok_s": 231.1,
+      "peak_tok_s": 247.7,
+      "avg_acc": 2.97,
+      "avg_step_ms": 12.87,
+      "exact": true,
+      "per_prompt_tok_s": {
+        "code_rbtree": 239.0,
+        "math_proof": 247.7,
+        "repo_edit": 206.5
+      }
+    },
+    "Top6_EAGLE3_dk3_PLD": {
+      "avg_tok_s": 280.9,
+      "peak_tok_s": 297.6,
+      "avg_acc": 2.9,
+      "avg_step_ms": 10.32,
+      "exact": false
+    },
+    "Top6_EAGLE3_dk5_PLD": {
+      "avg_tok_s": 254.1,
+      "peak_tok_s": 277.0,
+      "avg_acc": 3.22,
+      "avg_step_ms": 12.67,
+      "exact": false
+    }
+  },
+  "aime_olympiad_10": {
+    "greedy": "10/10",
+    "greedy_pct": 100.0,
+    "cbsc5": "10/10",
+    "cbsc5_pct": 100.0,
+    "details": {
+      "M1_nt_square": {
+        "greedy": true,
+        "cbsc5": true,
+        "tok_s": 258.7
+      },
+      "M2_derange8": {
+        "greedy": true,
+        "cbsc5": true,
+        "tok_s": 259.0
+      },
+      "M3_mod1000": {
+        "greedy": true,
+        "cbsc5": true,
+        "tok_s": 252.5
+      },
+      "M4_recurrence": {
+        "greedy": true,
+        "cbsc5": true,
+        "tok_s": 286.1
+      },
+      "M5_markov_die": {
+        "greedy": true,
+        "cbsc5": true,
+        "tok_s": 248.4
+      },
+      "M6_logic_6c": {
+        "greedy": true,
+        "cbsc5": true,
+        "tok_s": 229.7
+      },
+      "AIME7_divisors": {
+        "greedy": true,
+        "cbsc5": true,
+        "tok_s": 289.8
+      },
+      "AIME8_poly_roots": {
+        "greedy": true,
+        "cbsc5": true,
+        "tok_s": 282.3
+      },
+      "AIME9_combinatorics": {
+        "greedy": true,
+        "cbsc5": true,
+        "tok_s": 260.1
+      },
+      "AIME10_geo_lattice": {
+        "greedy": true,
+        "cbsc5": true,
+        "tok_s": 247.1
+      }
+    }
+  },
+  "coding_20": {
+    "humaneval_15": "15/15",
+    "humaneval_15_pct": 100.0,
+    "humaneval_avg_tok_s": 355.7,
+    "livecode_hard_4": "2/4",
+    "livecode_details": {
+      "LCB1_segment_tree_lazy": {
+        "pass": false,
+        "passed": 0,
+        "total": 1,
+        "tok_s": 280.8
+      },
+      "LCB2_min_cost_max_flow": {
+        "pass": true,
+        "passed": 4,
+        "total": 4,
+        "tok_s": 258.9
+      },
+      "LCB3_suffix_automaton_distinct": {
+        "pass": false,
+        "passed": 0,
+        "total": 1,
+        "tok_s": 257.8
+      },
+      "LCB4_regex_dp": {
+        "pass": true,
+        "passed": 6,
+        "total": 6,
+        "tok_s": 313.8
+      }
+    },
+    "mvcc_10": {
+      "pass": true,
+      "passed": 10,
+      "total": 10,
+      "tok_s": 244.1
+    },
+    "total_coding_20": "18/20",
+    "total_coding_pct": 90.0
+  },
+  "gpqa_stem_12": {
+    "score": "12/12",
+    "pct": 100.0,
+    "details": {
+      "STEM01_quantum_commutator": {
+        "pass": true,
+        "pred": "A",
+        "ans": "A",
+        "tok_s": 262.5
+      },
+      "STEM02_statmech_ising": {
+        "pass": true,
+        "pred": "B",
+        "ans": "B",
+        "tok_s": 253.6
+      },
+      "STEM03_info_theory_rate_distortion": {
+        "pass": true,
+        "pred": "B",
+        "ans": "B",
+        "tok_s": 215.9
+      },
+      "STEM04_algo_amortized": {
+        "pass": true,
+        "pred": "C",
+        "ans": "C",
+        "tok_s": 211.3
+      },
+      "STEM05_crypto_dh": {
+        "pass": true,
+        "pred": "B",
+        "ans": "B",
+        "tok_s": 240.0
+      },
+      "STEM06_linalg_eigen": {
+        "pass": true,
+        "pred": "C",
+        "ans": "C",
+        "tok_s": 216.8
+      },
+      "STEM07_orgchem_diels_alder": {
+        "pass": true,
+        "pred": "A",
+        "ans": "A",
+        "tok_s": 216.5
+      },
+      "STEM08_molbio_crispr": {
+        "pass": true,
+        "pred": "B",
+        "ans": "B",
+        "tok_s": 222.8
+      },
+      "STEM09_prob_martingale": {
+        "pass": true,
+        "pred": "C",
+        "ans": "C",
+        "tok_s": 249.4
+      },
+      "STEM10_dist_sys_cap": {
+        "pass": true,
+        "pred": "B",
+        "ans": "B",
+        "tok_s": 224.8
+      },
+      "STEM11_optics_brewster": {
+        "pass": true,
+        "pred": "C",
+        "ans": "C",
+        "tok_s": 258.7
+      },
+      "STEM12_number_theory_euler": {
+        "pass": true,
+        "pred": "B",
+        "ans": "B",
+        "tok_s": 284.0
+      }
+    }
+  },
+  "long_context": {
+    "ctx_32k": {
+      "prompt_toks": 32797,
+      "prefill_s": 39.9,
+      "hits": 8,
+      "total": 8,
+      "xnor_asdc_tok_s": 183.8,
+      "acc": 2.71,
+      "step_ms": 14.74
+    },
+    "ctx_128k": {
+      "prompt_toks": 131453,
+      "prefill_s": 173.5,
+      "hits": 8,
+      "total": 8,
+      "xnor_asdc_tok_s": 159.5,
+      "acc": 2.6,
+      "step_ms": 16.33
+    }
+  },
+  "total_sec": 357.9
+}

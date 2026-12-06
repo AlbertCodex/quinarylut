@@ -79,6 +79,21 @@ class QLut15ArenaWriter:
             elif isinstance(v, dict):
                 self.add_dict(f"{prefix}{k}.", v)
 
+    def checkpoint_header(self) -> None:
+        """Flush arena bytes & atomically update model.qlut15.json so partial runs are 100% recoverable."""
+        self._fp.flush()
+        header = {
+            "format": "qlut15_arena_v1",
+            "align": ALIGN,
+            "total_bytes": self.offset,
+            "num_tensors": len(self.entries),
+            "metadata": self.metadata,
+            "tensors": self.entries,
+        }
+        tmp = self.index_path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(header, indent=2), encoding="utf-8")
+        tmp.replace(self.index_path)
+
     def close(self) -> dict[str, Any]:
         # Align final size to 64 bytes
         final_sz = _align_up(self.offset, ALIGN)

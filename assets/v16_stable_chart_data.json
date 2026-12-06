@@ -1,0 +1,52 @@
+{
+  "badge_c1": "QUINARYLUT v16 STABLE (0-TRAIN, 10.55 GiB)  +  SPLIT-K ZERO-DEP CUDA  |  57B Qwen4-35B-A3B",
+  "title_c1": "57B Qwen4-35B-A3B v16 Stable: 54/54 (100%) Sweep (0-TRAIN) + 330.2 tok/s 0-ULP Exact",
+  "subtitle_c1": "All 256 experts on-GPU (11.17 GiB @ 64K L4 / 11.53 GiB @ 133K L40S, 0% CPU offload) | Live code execution, math, STEM & 128K retrieval",
+  "bench_cats": [
+    "AIME-10\n(Greedy)",
+    "HumanEval\n(15)",
+    "MVCC-10\n(Systems)",
+    "LCB-Hard\n(4)",
+    "GPQA-STEM\n(12)",
+    "32K Repo\n(8/8)",
+    "128K Repo\n(8/8)"
+  ],
+  "v15_pcts": [90.0, 100.0, 0.0, 0.0, 91.7, 87.5, 100.0],
+  "v15_lbls": ["9/10", "15/15", "FAIL", "0/4", "11/12", "7/8", "8/8"],
+  "v24_pcts": [100.0, 100.0, 100.0, 50.0, 100.0, 100.0, 100.0],
+  "v24_lbls": ["10/10", "15/15", "10/10", "2/4", "12/12", "8/8", "8/8"],
+  "v24_colors": ["#2563EB", "#2563EB", "#2563EB", "#0EA5E9", "#2563EB", "#059669", "#059669"],
+  "l40s_speed_bars": [
+    {"label": "B=1 Graph (Legacy CUDA)", "val": 127.5, "color": "#94A3B8", "note": "7.85 ms, exact"},
+    {"label": "B=1 Graph (Split-K Zero-Dep)", "val": 160.6, "color": "#0EA5E9", "note": "6.23 ms, +26% exact"},
+    {"label": "3L HyperDFlash Hybrid (Falsified)", "val": 168.0, "color": "#F59E0B", "note": "acc=2.01, exact"},
+    {"label": "EAGLE-3 dk3+PLD (Legacy CUDA)", "val": 262.3, "color": "#64748B", "note": "10.30 ms, exact"},
+    {"label": "EAGLE-3 dk5+PLD (v16 Split-K)", "val": 307.0, "color": "#3B82F6", "note": "peak 318.6, exact"},
+    {"label": "EAGLE-3 dk3+PLD (v16 Split-K)", "val": 330.2, "color": "#2563EB", "note": "peak 341.4, 0-ULP!"},
+    {"label": "Top-6 Turbo dk3+PLD (v16 Split-K)", "val": 335.4, "color": "#059669", "note": "peak 366.2 (dk5)"}
+  ],
+  "badge_c2": "QUINARYLUT NEXT-GEN FRONTIERS  |  SUB-BITNET (<1.58b) & SUB-2-BIT 3B  +  14.2x ZERO-MULT 128K KV",
+  "title_c2": "3B Sub-2-Bit / <2.50b Live IQ Frontier  +  Real L4 128K Zero-Multiply KV Kernel",
+  "subtitle_c2": "Left: 36L Qwen2.5-3B live HumanEval-30 + GSM8K-30 (% BF16, honest BPW) | Right: Compiled L4 CUDA ROME-ADC (100% Dense, 7.58e-6 exact) vs FP16",
+  "pareto_line": [
+    [1.5058, 5.9],
+    [1.5446, 23.5],
+    [1.9993, 60.8],
+    [2.4902, 90.2]
+  ],
+  "frontier_3b_pts": [
+    {"bpw": 1.5058, "pct": 5.9, "label": "v24-GOLD 1.50b", "color": "#64748B", "dx": 14, "dy": -2, "ha": "left", "arrow": true},
+    {"bpw": 1.5446, "pct": 23.5, "label": "On-Policy DLUT (<BitNet)", "color": "#DC2626", "dx": 18, "dy": 8, "ha": "left", "arrow": true},
+    {"bpw": 1.9949, "pct": 25.5, "label": "Matrix-Drop (Law 2)", "color": "#94A3B8", "dx": 14, "dy": 0, "ha": "left", "arrow": true},
+    {"bpw": 1.9939, "pct": 54.9, "label": "3-Tier Sub-2-Bit (0-TRAIN)", "color": "#7C3AED", "dx": -14, "dy": -16, "ha": "right", "arrow": true},
+    {"bpw": 1.9993, "pct": 60.8, "label": "On-Policy Sub-2-Bit", "color": "#059669", "dx": -14, "dy": 20, "ha": "right", "arrow": true, "size": 170},
+    {"bpw": 2.4855, "pct": 78.4, "label": "Super-3P PCA-32 (Law 3)", "color": "#F59E0B", "dx": -10, "dy": -26, "ha": "right", "arrow": true},
+    {"bpw": 2.4902, "pct": 90.2, "label": "Super-3P PCA-48 (0-TRAIN!)", "color": "#2563EB", "dx": -16, "dy": 14, "ha": "right", "arrow": true, "size": 170}
+  ],
+  "kv_cuda_bars": [
+    {"label": "32K — PyTorch FP16 SDPA\n(320.0 MB VRAM)", "val": 1.552, "color": "#94A3B8", "txt": "1.552 ms (1.00x)"},
+    {"label": "32K — ROME-ADC 100% Dense\n(22.5 MB VRAM, 14.2x smaller!)", "val": 0.999, "color": "#059669", "txt": "0.999 ms (1.55x faster!)"},
+    {"label": "128K — PyTorch FP16 SDPA\n(1,280.0 MB VRAM)", "val": 5.450, "color": "#64748B", "txt": "5.450 ms (1.00x)"},
+    {"label": "128K — ROME-ADC 100% Dense\n(90.0 MB VRAM, 14.2x smaller!)", "val": 3.074, "color": "#2563EB", "txt": "3.074 ms (1.77x faster!)"}
+  ]
+}
