@@ -121,8 +121,8 @@ class TestOpenAIServeHelpers(unittest.TestCase):
         self.assertEqual(parsed["lineCount"], 42)
 
     def test_sampling_defaults(self) -> None:
-        self.assertEqual(resolve_sampling_params({}, "high"), (0.6, 0.95, 20, 0.25))
-        self.assertEqual(resolve_sampling_params({"temperature": 0.0}, "high"), (0.35, 0.95, 20, 0.25))
+        self.assertEqual(resolve_sampling_params({}, "high"), (0.50, 0.95, 20, 0.20))
+        self.assertEqual(resolve_sampling_params({"temperature": 0.0}, "high"), (0.35, 0.95, 20, 0.20))
         self.assertEqual(resolve_sampling_params({"temperature": 0.0}, "off"), (0.0, 0.95, 20, 0.0))
         self.assertEqual(resolve_sampling_params({"greedy": True}, "high"), (0.0, 1.0, 1, 0.0))
 

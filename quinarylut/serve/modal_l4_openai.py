@@ -51,8 +51,8 @@ MODEL_SPECS: dict[str, dict[str, Any]] = {
     },
     "qwen4-35b-a3b-v16-stable-turbo": {
         "top_k": 8,
-        "draft_k": 5,
-        "description": "QuinaryLUT v16 Stable Long-Draft (57B MoE, 10.55 GiB, Top-8 Exact + EAGLE-3 dk=5)",
+        "draft_k": 3,
+        "description": "QuinaryLUT v16 Stable Fast (57B MoE, 10.55 GiB, Top-8 Exact + EAGLE-3 dk=3)",
     },
 }
 
@@ -360,12 +360,12 @@ def resolve_sampling_params(payload: dict[str, Any], effort: str) -> tuple[float
 
     # Qwen4 thinking modes MUST use light sampling + presence penalty to avoid greedy repetition loops!
     if effort != "off":
-        temp = 0.6 if raw_temp is None else float(raw_temp)
+        temp = 0.50 if raw_temp is None else float(raw_temp)
         if temp <= 0.0:
             temp = 0.35
         top_p = 0.95 if raw_top_p is None else float(raw_top_p)
         top_k = 20 if raw_top_k is None else int(raw_top_k)
-        pp = 0.25 if raw_pp is None else max(float(raw_pp), 0.15)
+        pp = 0.20 if raw_pp is None else max(float(raw_pp), 0.15)
         return temp, top_p, top_k, pp
 
     # Non-thinking (`off`): crisp low-temp default unless caller explicitly asks for greedy 0.0
@@ -488,11 +488,9 @@ class QuinaryLUTV16Server:
             ple_mode="bf16",
             device="cuda",
         )
-        # Pre-capture BOTH dk=3 and dk=5 Top-8 exact graphs once -> zero recapture latency on switch!
+        # Pre-capture dk=3 Top-8 exact dense + XNOR graphs once -> fast cold start & zero recapture!
         self.eng.capture_mtp_graphs(draft_k=3)
-        self.eng.capture_mtp_graphs(draft_k=5)
         self.eng.capture_xnor_verify_graph(B=4)
-        self.eng.capture_xnor_verify_graph(B=6)
         self.eng.capture_xnor_prefill_graph(chunk_size=16)
         self.eng.reset_cache()
 
@@ -664,7 +662,7 @@ class QuinaryLUTV16Server:
                                 max_new_tokens=max_tokens,
                                 draft_k=spec["draft_k"],
                                 use_pld=True,
-                                xnor_threshold=24576,
+                                xnor_threshold=32768,
                                 reuse_prefix=True,
                                 temperature=temp,
                                 top_p=top_p,
@@ -817,7 +815,7 @@ class QuinaryLUTV16Server:
                     max_new_tokens=max_tokens,
                     draft_k=spec["draft_k"],
                     use_pld=True,
-                    xnor_threshold=24576,
+                    xnor_threshold=32768,
                     reuse_prefix=True,
                     temperature=temp,
                     top_p=top_p,
