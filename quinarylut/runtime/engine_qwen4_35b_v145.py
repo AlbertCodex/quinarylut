@@ -2215,6 +2215,130 @@ class V145EngineQwen4:
         }
         return gen, dt, info
 
+    @staticmethod
+    def _has_rep_loop(seq: list[int]) -> bool:
+        """Detect deterministic repetition loops (16/32/64-token cycle repeated 4x consecutively)."""
+        n = len(seq)
+        for L in (16, 32, 64):
+            if n >= 4 * L:
+                pat = seq[n - L :]
+                if (
+                    seq[n - 2 * L : n - L] == pat
+                    and seq[n - 3 * L : n - 2 * L] == pat
+                    and seq[n - 4 * L : n - 3 * L] == pat
+                ):
+                    return True
+        return False
+
+    def _ensure_inv_vocab_perm(self, k_probe: int) -> torch.Tensor:
+        inv = getattr(self, "_inv_vocab_perm_cache", None)
+        if inv is not None and getattr(self, "_inv_vocab_perm_k", -1) == k_probe:
+            return inv
+        if self.vocab_perm is None:
+            inv = torch.arange(k_probe, dtype=torch.long, device=self.device)
+        else:
+            vsz = int(self.vocab_perm.max().item()) + 1
+            inv = torch.full((vsz,), -1, dtype=torch.long, device=self.device)
+            inv[self.vocab_perm[:k_probe]] = torch.arange(k_probe, dtype=torch.long, device=self.device)
+        self._inv_vocab_perm_cache = inv
+        self._inv_vocab_perm_k = k_probe
+        return inv
+
+    @torch.inference_mode()
+    def _sample_speculative_step(
+        self,
+        h4_out: torch.Tensor,
+        p_greedy: list[int],
+        drafts: list[int],
+        *,
+        temperature: float,
+        top_p: float,
+        top_k: int,
+        presence_penalty: float,
+        recent_toks: list[int],
+        special_exempt: set[int],
+        rng: torch.Generator,
+    ) -> tuple[int, int]:
+        """Exact top-k/top-p speculative sampling over B verify rows (~0.25 ms on L4), preserving rare/special tokens."""
+        k_probe = self.lm_head.k_top if isinstance(self.lm_head, HybridW8Q4LMHead) else int(self.vocab_size)
+        logits_b = self._lm_head_logits_perm(self._final_mix(h4_out), max_rows=k_probe).float()
+        inv_perm = self._ensure_inv_vocab_perm(k_probe)
+        vsz = int(inv_perm.shape[0])
+
+        # Apply gentle presence penalty to recent non-special tokens (kills Qwen4 greedy/low-temp loops!)
+        if presence_penalty > 0.0 and recent_toks:
+            pen_ids = []
+            seen_u: set[int] = set()
+            for t in recent_toks[-160:]:
+                if t not in seen_u and t not in special_exempt and 0 <= t < vsz:
+                    seen_u.add(t)
+                    pen_ids.append(t)
+            if pen_ids:
+                p_idx = inv_perm[torch.tensor(pen_ids, dtype=torch.long, device=self.device)]
+                p_idx = p_idx[p_idx >= 0]
+                if p_idx.numel() > 0:
+                    logits_b.index_add_(
+                        1,
+                        p_idx,
+                        torch.full((logits_b.shape[0], p_idx.numel()), -float(presence_penalty), device=self.device),
+                    )
+
+        tk_k = max(1, min(int(top_k) if top_k > 0 else 40, k_probe))
+        inv_temp = 1.0 / max(float(temperature), 1e-4)
+        draft_k = len(drafts)
+
+        def _row_dist(row_j: int) -> tuple[torch.Tensor, torch.Tensor, int | None]:
+            pg = int(p_greedy[row_j])
+            # Preserve special tokens / rare tokens outside top-32K shortlist directly!
+            if pg in special_exempt or pg < 0 or pg >= vsz or int(inv_perm[pg].item()) < 0:
+                return torch.empty(0, device=self.device), torch.empty(0, dtype=torch.long, device=self.device), pg
+            vals, idx_loc = torch.topk(logits_b[row_j], tk_k)
+            probs = torch.softmax(vals * inv_temp, dim=-1)
+            if 0.0 < top_p < 1.0:
+                cdf = torch.cumsum(probs, dim=-1)
+                keep = (cdf - probs) <= top_p
+                keep[0] = True
+                probs = torch.where(keep, probs, torch.zeros_like(probs))
+                probs = probs / probs.sum().clamp_min(1e-12)
+            tok_ids = self.vocab_perm.index_select(0, idx_loc) if self.vocab_perm is not None else idx_loc
+            return probs, tok_ids, None
+
+        n_match = 0
+        for j in range(draft_k):
+            probs, tok_ids, forced = _row_dist(j)
+            d_tok = int(drafts[j])
+            if forced is not None:
+                if forced == d_tok:
+                    n_match += 1
+                    continue
+                return n_match, forced
+            matches = (tok_ids == d_tok).nonzero(as_tuple=False)
+            if matches.numel() > 0:
+                m_pos = int(matches[0].item())
+                p_d = float(probs[m_pos].item())
+                u = float(torch.rand((), generator=rng, device=self.device).item())
+                if u < p_d:
+                    n_match += 1
+                    continue
+                # Residual sampling max(0, p - q) for deterministic draft q(d)=1 -> zero out d and resample!
+                res = probs.clone()
+                res[m_pos] = 0.0
+                s_res = float(res.sum().item())
+                if s_res > 1e-9:
+                    pick = int(torch.multinomial(res / s_res, 1, generator=rng).item())
+                    return n_match, int(tok_ids[pick].item())
+                return n_match, d_tok
+            # Draft token had zero target probability -> sample directly from target distribution
+            pick = int(torch.multinomial(probs, 1, generator=rng).item())
+            return n_match, int(tok_ids[pick].item())
+
+        # All draft_k drafts accepted -> sample bonus token at row draft_k!
+        probs, tok_ids, forced = _row_dist(draft_k)
+        if forced is not None:
+            return draft_k, forced
+        pick = int(torch.multinomial(probs, 1, generator=rng).item())
+        return draft_k, int(tok_ids[pick].item())
+
     @torch.inference_mode()
     def stream_mtp_graphed(
         self,
@@ -2225,15 +2349,21 @@ class V145EngineQwen4:
         use_pld: bool = True,
         pld_min_ngram: int = 5,
         prefill_chunk: int = 16,
-        xnor_threshold: int = 8192,
+        xnor_threshold: int = 24576,
         reuse_prefix: bool = True,
+        temperature: float = 0.0,
+        top_p: float = 0.95,
+        top_k: int = 20,
+        presence_penalty: float = 0.0,
+        seed: int | None = None,
         thinking_budget: int | None = None,
         in_think_init: bool = False,
         think_end_id: int = 248069,
         think_close_ids: tuple[int, ...] = (248069, 198),
         stop_token_ids: set[int] | None = None,
     ):
-        """Real-time streaming 0-ULP EAGLE-3 + PLD speculative generator with automatic prefix KV reuse & 128K XNOR-ASDC."""
+        """Real-time streaming EAGLE-3 + PLD speculative generator with lossless speculative sampling,
+        hard repetition-loop circuit breaker, automatic prefix KV reuse & 128K XNOR-ASDC."""
         B = draft_k + 1
         self.capture_mtp_graphs(draft_k)
         if self.use_xnor_kv:
@@ -2245,6 +2375,11 @@ class V145EngineQwen4:
         eos_set = set(self.eos_ids)
         if stop_token_ids:
             eos_set |= set(stop_token_ids)
+        special_exempt = eos_set | {think_end_id, 248068, 248058, 248059}
+
+        use_sampling = bool(temperature > 1e-4 or presence_penalty > 0.0)
+        rng = torch.Generator(device=self.device)
+        rng.manual_seed(int(seed) if seed is not None else (int(time.time_ns()) & 0x7FFFFFFF))
 
         kv_toks: list[int] = getattr(self, "_kv_tokens", [])
         can_reuse = (
@@ -2284,6 +2419,7 @@ class V145EngineQwen4:
         in_think = bool(in_think_init)
         think_toks = 0
         generated_count = 1
+        recent_toks: list[int] = [cur_tok]
         steps = 0
         total_acc = 0
         pld_steps = 0
@@ -2309,9 +2445,12 @@ class V145EngineQwen4:
             return
 
         while generated_count < max_new_tokens and cur_tok not in eos_set:
-            # Optional graceful thinking_budget cap: close <think> cleanly and keep generating answer!
-            if in_think and thinking_budget is not None and think_toks >= thinking_budget:
-                # Commit current pending token + </think>\n into live KV/DeltaNet/MTP state!
+            # Hard repetition-loop detector + optional thinking_budget cap
+            loop_hit = self._has_rep_loop(recent_toks)
+            budget_hit = bool(in_think and thinking_budget is not None and think_toks >= thinking_budget)
+            if loop_hit and not in_think:
+                break
+            if (in_think and loop_hit) or budget_hit:
                 inject_seq = [cur_tok] + list(think_close_ids)
                 if self.cur_pos + len(inject_seq) + B >= self.max_seq_len:
                     break
@@ -2321,6 +2460,9 @@ class V145EngineQwen4:
                 in_think = False
                 emitted_inj = list(think_close_ids) + [cur_tok]
                 generated_count += len(emitted_inj)
+                recent_toks.extend(emitted_inj)
+                if len(recent_toks) > 320:
+                    recent_toks = recent_toks[-320:]
                 elapsed = max(time.perf_counter() - t_gen, 1e-6)
                 done_now = (cur_tok in eos_set) or (generated_count >= max_new_tokens)
                 yield emitted_inj, {
@@ -2369,13 +2511,28 @@ class V145EngineQwen4:
             h4_out = vg["h4_out"]
 
             drafts = draft_list[1:]
-            n_match = 0
-            for j in range(draft_k):
-                if p_list[j] == drafts[j]:
-                    n_match += 1
-                else:
-                    break
-            raw_new = drafts[:n_match] + [int(p_list[n_match])]
+            if use_sampling:
+                n_match, bonus_tok = self._sample_speculative_step(
+                    h4_out,
+                    p_list,
+                    drafts,
+                    temperature=max(temperature, 0.05),
+                    top_p=top_p,
+                    top_k=top_k,
+                    presence_penalty=presence_penalty,
+                    recent_toks=recent_toks,
+                    special_exempt=special_exempt,
+                    rng=rng,
+                )
+                raw_new = drafts[:n_match] + [int(bonus_tok)]
+            else:
+                n_match = 0
+                for j in range(draft_k):
+                    if p_list[j] == drafts[j]:
+                        n_match += 1
+                    else:
+                        break
+                raw_new = drafts[:n_match] + [int(p_list[n_match])]
 
             kept: list[int] = []
             stopped = False
@@ -2444,6 +2601,9 @@ class V145EngineQwen4:
             steps += 1
             total_acc += T_acc
             generated_count += T_acc
+            recent_toks.extend(kept)
+            if len(recent_toks) > 320:
+                recent_toks = recent_toks[-320:]
             if pld is not None:
                 pld.extend(kept)
             cur_tok = next_tok

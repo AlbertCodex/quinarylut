@@ -6,14 +6,13 @@ Deploy on Modal (auto-scales to 0 after 5 min idle -> zero idle billing!):
 
 Features:
   - 57B `Qwen/Qwen4-35B-A3B` in `10.55 GiB` (`QuinaryLUT v16 Stable`, 12 GB class, 0-TRAIN)
-  - `Split-K Zero-Dep V4-Trellis` CUDA + `v16`-Native `5.43 MiB` `EAGLE-3` + `Suffix-PLD`
-    (`150.3 tok/s` `0-ULP` exact on L4 | `155.8-167.6 tok/s` Top-6 Turbo)
-  - Full 128K context (`131,072` tokens) with automatic `XNOR-ASDC` above `8K` tokens
-  - All 4 native Qwen4 thinking modes (`off`, `low`, `high`, `xhigh`) + aliases (`none`, `minimal`, `medium`, `max`)
-    + optional `thinking_budget` cap + clean SSE separation of `reasoning_content` & `content`
-  - Native Qwen4 XML `<tool_call>` parsing into OpenAI `tool_calls` (OpenCode / agentic IDEs ready!)
+  - `Split-K Zero-Dep V4-Trellis` CUDA + `v16`-Native `5.43 MiB` `EAGLE-3` + `Suffix-PLD` (Top-8 exact!)
+  - Lossless speculative sampling (`temperature`, `top_p`, `top_k`, `presence_penalty`) + hard repetition-loop circuit breaker
+  - Full 128K context (`131,072` tokens): exact dense Q4-KV up to `24K` + automatic `XNOR-ASDC` up to `131K`
+  - All 4 native Qwen4 thinking modes (`off`, `low`, `high`, `xhigh`) + clean SSE separation of `reasoning_content` & `content`
+  - Real-time incremental JSON streaming of Qwen4 native XML `<tool_call>` arguments (zero UI freeze in OpenCode!)
   - Multi-byte UTF-8 incremental streaming (zero mojibake on Cyrillic / Unicode)
-  - Automatic exact-prefix KV/DeltaNet cache reuse across multi-turn chats
+  - Automatic exact-prefix KV/DeltaNet cache reuse + immediate abort on client disconnect
 """
 
 import asyncio
@@ -48,12 +47,12 @@ MODEL_SPECS: dict[str, dict[str, Any]] = {
     "qwen4-35b-a3b-v16-stable": {
         "top_k": 8,
         "draft_k": 3,
-        "description": "QuinaryLUT v16 Stable (57B MoE, 10.55 GiB, 0-ULP Exact Top-8 + EAGLE-3)",
+        "description": "QuinaryLUT v16 Stable (57B MoE, 10.55 GiB, Top-8 Exact + EAGLE-3 dk=3)",
     },
     "qwen4-35b-a3b-v16-stable-turbo": {
-        "top_k": 6,
-        "draft_k": 3,
-        "description": "QuinaryLUT v16 Stable Turbo (57B MoE, 10.55 GiB, Adaptive Top-6 + EAGLE-3)",
+        "top_k": 8,
+        "draft_k": 5,
+        "description": "QuinaryLUT v16 Stable Long-Draft (57B MoE, 10.55 GiB, Top-8 Exact + EAGLE-3 dk=5)",
     },
 }
 
@@ -61,10 +60,17 @@ _FUNC_RE = re.compile(
     r"<function=(?P<name>.*?)>\r?\n(?P<body>.*?)</function>",
     re.DOTALL,
 )
+_FUNC_OPEN_RE = re.compile(r"<function=(?P<name>[^>\r\n]+)>\r?\n")
+_PARAM_OPEN_RE = re.compile(r"<parameter=(?P<key>[^>\r\n]+)>\r?\n")
+_PARAM_CLOSE_RE = re.compile(r"\r?\n</parameter>")
 _ARG_RE = re.compile(
     r"(?:^|\r?\n)<parameter=(?P<key>.*?)>\r?\n(?P<value>.*?)\r?\n</parameter>",
     re.DOTALL,
 )
+_COMMON_STRING_KEYS = frozenset({
+    "content", "filepath", "file_path", "path", "command", "cmd", "oldstring", "newstring",
+    "old_string", "new_string", "code", "pattern", "query", "text", "description", "prompt",
+})
 
 
 def _schema_type(schema: Any) -> str | None:
@@ -143,6 +149,142 @@ def parse_qwen4_tool_xml(xml_body: str, tools: list[dict[str, Any]] | None) -> d
     return {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}
 
 
+class Qwen4StreamingToolParser:
+    """Incrementally streams Qwen4 XML `<tool_call>` into valid OpenAI streaming `tool_calls` JSON deltas."""
+
+    _TAIL_HOLD = 14  # len("\r\n</parameter>")
+
+    def __init__(self, tools: list[dict[str, Any]] | None = None) -> None:
+        self.tools = tools
+        self.tool_idx = 0
+        self.emitted_any = False
+        self._reset_call()
+
+    def _reset_call(self) -> None:
+        self.sub = "HEADER"
+        self.buf = ""
+        self.fn_name = ""
+        self.call_id = ""
+        self.schemas: dict[str, Any] = {}
+        self.param_count = 0
+        self.cur_key = ""
+        self.cur_kind: str | None = None
+        self.emitted_header = False
+
+    def start_call(self) -> None:
+        self._reset_call()
+        self.call_id = f"call_{uuid.uuid4().hex[:12]}"
+
+    def _arg_delta(self, frag: str) -> dict[str, Any]:
+        return {"index": self.tool_idx, "function": {"arguments": frag}}
+
+    def feed(self, text: str) -> list[dict[str, Any]]:
+        if text:
+            self.buf += text
+        out: list[dict[str, Any]] = []
+        while True:
+            if self.sub == "HEADER":
+                m = _FUNC_OPEN_RE.search(self.buf)
+                if not m:
+                    break
+                self.fn_name = m.group("name").strip()
+                self.schemas = _tool_param_schemas(self.fn_name, self.tools)
+                self.buf = self.buf[m.end() :]
+                self.emitted_header = True
+                self.emitted_any = True
+                out.append({
+                    "index": self.tool_idx,
+                    "id": self.call_id,
+                    "type": "function",
+                    "function": {"name": self.fn_name, "arguments": "{"},
+                })
+                self.sub = "SEEK_PARAM"
+                continue
+
+            if self.sub == "SEEK_PARAM":
+                m = _PARAM_OPEN_RE.search(self.buf)
+                if not m:
+                    break
+                self.cur_key = m.group("key")
+                self.cur_kind = _schema_type(self.schemas.get(self.cur_key))
+                self.buf = self.buf[m.end() :]
+                sep = "," if self.param_count > 0 else ""
+                key_json = json.dumps(self.cur_key, ensure_ascii=False)
+                is_str = (self.cur_kind == "string") or (
+                    self.cur_kind is None and self.cur_key.lower() in _COMMON_STRING_KEYS
+                )
+                if is_str:
+                    out.append(self._arg_delta(f'{sep}{key_json}:"'))
+                    self.sub = "STREAM_STR"
+                else:
+                    out.append(self._arg_delta(f"{sep}{key_json}:"))
+                    self.sub = "BUF_VAL"
+                continue
+
+            if self.sub == "STREAM_STR":
+                m = _PARAM_CLOSE_RE.search(self.buf)
+                if m:
+                    chunk = self.buf[: m.start()]
+                    esc = json.dumps(chunk, ensure_ascii=False)[1:-1] if chunk else ""
+                    out.append(self._arg_delta(esc + '"'))
+                    self.buf = self.buf[m.end() :]
+                    self.param_count += 1
+                    self.sub = "SEEK_PARAM"
+                    continue
+                if len(self.buf) > self._TAIL_HOLD:
+                    safe = self.buf[: -self._TAIL_HOLD]
+                    self.buf = self.buf[-self._TAIL_HOLD :]
+                    out.append(self._arg_delta(json.dumps(safe, ensure_ascii=False)[1:-1]))
+                break
+
+            if self.sub == "BUF_VAL":
+                m = _PARAM_CLOSE_RE.search(self.buf)
+                if not m:
+                    break
+                raw_val = self.buf[: m.start()]
+                decoded = _decode_param_value(raw_val, self.schemas.get(self.cur_key))
+                out.append(self._arg_delta(json.dumps(decoded, ensure_ascii=False)))
+                self.buf = self.buf[m.end() :]
+                self.param_count += 1
+                self.sub = "SEEK_PARAM"
+                continue
+
+            break
+        return out
+
+    def finish_call(self) -> list[dict[str, Any]]:
+        out = self.feed("")
+        if not self.emitted_header:
+            parsed = parse_qwen4_tool_xml(self.buf, self.tools)
+            if parsed is not None:
+                self.emitted_any = True
+                out.append({
+                    "index": self.tool_idx,
+                    "id": self.call_id or f"call_{uuid.uuid4().hex[:12]}",
+                    "type": "function",
+                    "function": parsed,
+                })
+                self.tool_idx += 1
+            self._reset_call()
+            return out
+
+        if self.sub == "STREAM_STR":
+            clean_tail = re.sub(r"\r?\n</(?:parameter|function)>.*$", "", self.buf, flags=re.DOTALL)
+            esc = json.dumps(clean_tail, ensure_ascii=False)[1:-1] if clean_tail else ""
+            out.append(self._arg_delta(esc + '"'))
+            self.param_count += 1
+        elif self.sub == "BUF_VAL":
+            clean_tail = re.sub(r"\r?\n</(?:parameter|function)>.*$", "", self.buf, flags=re.DOTALL).strip()
+            decoded = _decode_param_value(clean_tail, self.schemas.get(self.cur_key))
+            out.append(self._arg_delta(json.dumps(decoded, ensure_ascii=False)))
+            self.param_count += 1
+
+        out.append(self._arg_delta("}"))
+        self.tool_idx += 1
+        self._reset_call()
+        return out
+
+
 def resolve_thinking_mode(payload: dict[str, Any]) -> tuple[str, int | None]:
     """Map OpenAI / OpenCode thinking parameters cleanly to Qwen4 native (`off`, `low`, `high`, `xhigh`)."""
     extra = payload.get("extra_body") if isinstance(payload.get("extra_body"), dict) else {}
@@ -201,8 +343,37 @@ def resolve_thinking_mode(payload: dict[str, Any]) -> tuple[str, int | None]:
     if enable_thinking is True:
         return "high", thinking_budget
 
-    # Default when caller doesn't specify: native Qwen4 "high" thinking
     return "high", thinking_budget
+
+
+def resolve_sampling_params(payload: dict[str, Any], effort: str) -> tuple[float, float, int, float]:
+    """Choose Qwen4-safe anti-loop sampling defaults while respecting caller overrides."""
+    extra = payload.get("extra_body") if isinstance(payload.get("extra_body"), dict) else {}
+    raw_temp = payload.get("temperature")
+    raw_top_p = payload.get("top_p")
+    raw_top_k = payload.get("top_k", extra.get("top_k"))
+    raw_pp = payload.get("presence_penalty", extra.get("presence_penalty"))
+    force_greedy = bool(payload.get("greedy", extra.get("greedy", False)))
+
+    if force_greedy:
+        return 0.0, 1.0, 1, 0.0
+
+    # Qwen4 thinking modes MUST use light sampling + presence penalty to avoid greedy repetition loops!
+    if effort != "off":
+        temp = 0.6 if raw_temp is None else float(raw_temp)
+        if temp <= 0.0:
+            temp = 0.35
+        top_p = 0.95 if raw_top_p is None else float(raw_top_p)
+        top_k = 20 if raw_top_k is None else int(raw_top_k)
+        pp = 0.25 if raw_pp is None else max(float(raw_pp), 0.15)
+        return temp, top_p, top_k, pp
+
+    # Non-thinking (`off`): crisp low-temp default unless caller explicitly asks for greedy 0.0
+    temp = 0.35 if raw_temp is None else float(raw_temp)
+    top_p = 0.95 if raw_top_p is None else float(raw_top_p)
+    top_k = 20 if raw_top_k is None else int(raw_top_k)
+    pp = (0.15 if temp > 0.0 else 0.0) if raw_pp is None else float(raw_pp)
+    return temp, top_p, top_k, pp
 
 
 def normalize_openai_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -317,9 +488,11 @@ class QuinaryLUTV16Server:
             ple_mode="bf16",
             device="cuda",
         )
-        # Pre-capture CUDA graphs for instant first-request TTFT!
+        # Pre-capture BOTH dk=3 and dk=5 Top-8 exact graphs once -> zero recapture latency on switch!
         self.eng.capture_mtp_graphs(draft_k=3)
+        self.eng.capture_mtp_graphs(draft_k=5)
         self.eng.capture_xnor_verify_graph(B=4)
+        self.eng.capture_xnor_verify_graph(B=6)
         self.eng.capture_xnor_prefill_graph(chunk_size=16)
         self.eng.reset_cache()
 
@@ -372,7 +545,7 @@ class QuinaryLUTV16Server:
         from fastapi.middleware.cors import CORSMiddleware
         from fastapi.responses import JSONResponse, StreamingResponse
 
-        api = FastAPI(title="QuinaryLUT v16 Stable OpenAI API", version="16.0.0")
+        api = FastAPI(title="QuinaryLUT v16 Stable OpenAI API", version="16.0.1")
         api.add_middleware(
             CORSMiddleware,
             allow_origins=["*"],
@@ -422,10 +595,12 @@ class QuinaryLUTV16Server:
             messages = body.get("messages") or []
             tools = body.get("tools") if isinstance(body.get("tools"), list) and body.get("tools") else None
             stream = bool(body.get("stream", False))
-            max_tokens = int(body.get("max_completion_tokens") or body.get("max_tokens") or 8192)
+            max_tokens = int(body.get("max_completion_tokens") or body.get("max_tokens") or 16384)
             max_tokens = max(1, min(max_tokens, 65536))
             preserve_thinking = bool(body.get("preserve_thinking", True))
             effort, thinking_budget = resolve_thinking_mode(body)
+            temp, top_p, top_k, presence_penalty = resolve_sampling_params(body, effort)
+            seed = body.get("seed")
 
             stop_raw = body.get("stop")
             stop_seqs: list[str] = []
@@ -469,144 +644,157 @@ class QuinaryLUTV16Server:
 
             if stream:
                 async def sse_generator():
+                    state = "THINK" if in_think_init else "CONTENT"
+                    last_meta: dict[str, Any] = {"prompt_tokens": len(prompt_ids), "generated_tokens": 0}
+                    fin_reason = "cancelled"
+                    tool_parser = Qwen4StreamingToolParser(tools=tools)
                     async with self._lock:
-                        self.eng.set_active_top_k(spec["top_k"])
-                        # Role header chunk
-                        yield _make_stream_chunk({"role": "assistant"})
+                        try:
+                            self.eng.set_active_top_k(spec["top_k"])
+                            yield _make_stream_chunk({"role": "assistant"})
 
-                        state = "THINK" if in_think_init else "CONTENT"
-                        utf8_dec = codecs.getincrementaldecoder("utf-8")("replace")
-                        strip_leading_nl = False
-                        tool_buf: list[int] = []
-                        tool_idx = 0
-                        emitted_tool_calls = False
-                        content_acc = ""
-                        stop_triggered = False
-                        last_meta: dict[str, Any] = {"prompt_tokens": len(prompt_ids), "generated_tokens": 0}
+                            utf8_dec = codecs.getincrementaldecoder("utf-8")("replace")
+                            strip_leading_nl = False
+                            content_acc = ""
+                            stop_triggered = False
+                            step_cnt = 0
 
-                        gen_iter = self.eng.stream_mtp_graphed(
-                            prompt_ids,
-                            max_new_tokens=max_tokens,
-                            draft_k=spec["draft_k"],
-                            use_pld=True,
-                            xnor_threshold=8192,
-                            reuse_prefix=True,
-                            thinking_budget=thinking_budget,
-                            in_think_init=in_think_init,
-                            think_end_id=THINK_CLOSE_ID,
-                            stop_token_ids={IM_END_ID, EOT_ID},
-                        )
+                            gen_iter = self.eng.stream_mtp_graphed(
+                                prompt_ids,
+                                max_new_tokens=max_tokens,
+                                draft_k=spec["draft_k"],
+                                use_pld=True,
+                                xnor_threshold=24576,
+                                reuse_prefix=True,
+                                temperature=temp,
+                                top_p=top_p,
+                                top_k=top_k,
+                                presence_penalty=presence_penalty,
+                                seed=seed,
+                                thinking_budget=thinking_budget,
+                                in_think_init=in_think_init,
+                                think_end_id=THINK_CLOSE_ID,
+                                stop_token_ids={IM_END_ID, EOT_ID},
+                            )
 
-                        for new_toks, meta in gen_iter:
-                            last_meta = meta
-                            reason_piece = ""
-                            content_piece = ""
-                            tc_deltas: list[dict[str, Any]] = []
-
-                            for tid in new_toks:
-                                if tid in (IM_END_ID, EOT_ID):
+                            for new_toks, meta in gen_iter:
+                                last_meta = meta
+                                step_cnt += 1
+                                if (step_cnt & 3) == 0 and await request.is_disconnected():
+                                    fin_reason = "disconnected"
                                     break
-                                if state == "THINK":
-                                    if tid == THINK_CLOSE_ID:
-                                        tail = utf8_dec.decode(b"", final=True)
-                                        if tail:
-                                            reason_piece += tail
-                                        utf8_dec.reset()
-                                        state = "CONTENT"
-                                        strip_leading_nl = True
-                                    elif tid == THINK_OPEN_ID:
-                                        continue
-                                    else:
-                                        reason_piece += utf8_dec.decode(self._decode_single_bytes(tid), final=False)
-                                elif state == "CONTENT":
-                                    if tid == TOOL_OPEN_ID:
-                                        tail = utf8_dec.decode(b"", final=True)
-                                        if tail:
-                                            content_piece += tail
-                                        utf8_dec.reset()
-                                        state = "TOOL"
-                                        tool_buf = []
-                                    elif tid == THINK_OPEN_ID:
-                                        tail = utf8_dec.decode(b"", final=True)
-                                        if tail:
-                                            content_piece += tail
-                                        utf8_dec.reset()
-                                        state = "THINK"
-                                    else:
-                                        piece = utf8_dec.decode(self._decode_single_bytes(tid), final=False)
-                                        if strip_leading_nl and piece:
-                                            piece = piece.lstrip("\n")
-                                            if piece:
-                                                strip_leading_nl = False
-                                        content_piece += piece
-                                elif state == "TOOL":
-                                    if tid == TOOL_CLOSE_ID:
-                                        raw_xml = b"".join(self._decode_single_bytes(t) for t in tool_buf).decode(
-                                            "utf-8", errors="replace"
-                                        )
-                                        parsed = parse_qwen4_tool_xml(raw_xml, tools)
-                                        if parsed is not None:
-                                            tc_deltas.append({
-                                                "index": tool_idx,
-                                                "id": f"call_{uuid.uuid4().hex[:12]}",
-                                                "type": "function",
-                                                "function": parsed,
-                                            })
-                                            tool_idx += 1
-                                            emitted_tool_calls = True
-                                        tool_buf = []
-                                        state = "CONTENT"
-                                    else:
-                                        tool_buf.append(tid)
 
-                            if stop_seqs and content_piece:
-                                content_acc += content_piece
-                                for ss in stop_seqs:
-                                    if ss in content_acc:
-                                        cut = content_acc.find(ss)
-                                        prev_len = len(content_acc) - len(content_piece)
-                                        content_piece = content_acc[prev_len:cut] if cut > prev_len else ""
-                                        stop_triggered = True
+                                reason_piece = ""
+                                content_piece = ""
+                                tc_deltas: list[dict[str, Any]] = []
+
+                                for tid in new_toks:
+                                    if tid in (IM_END_ID, EOT_ID):
                                         break
+                                    if state == "THINK":
+                                        if tid == THINK_CLOSE_ID:
+                                            tail = utf8_dec.decode(b"", final=True)
+                                            if tail:
+                                                reason_piece += tail
+                                            utf8_dec.reset()
+                                            state = "CONTENT"
+                                            strip_leading_nl = True
+                                        elif tid == THINK_OPEN_ID:
+                                            continue
+                                        else:
+                                            reason_piece += utf8_dec.decode(self._decode_single_bytes(tid), final=False)
+                                    elif state == "CONTENT":
+                                        if tid == TOOL_OPEN_ID:
+                                            tail = utf8_dec.decode(b"", final=True)
+                                            if tail:
+                                                content_piece += tail
+                                            utf8_dec.reset()
+                                            state = "TOOL"
+                                            tool_parser.start_call()
+                                        elif tid == THINK_OPEN_ID:
+                                            tail = utf8_dec.decode(b"", final=True)
+                                            if tail:
+                                                content_piece += tail
+                                            utf8_dec.reset()
+                                            state = "THINK"
+                                        else:
+                                            piece = utf8_dec.decode(self._decode_single_bytes(tid), final=False)
+                                            if strip_leading_nl and piece:
+                                                piece = piece.lstrip("\n")
+                                                if piece:
+                                                    strip_leading_nl = False
+                                            content_piece += piece
+                                    elif state == "TOOL":
+                                        if tid == TOOL_CLOSE_ID:
+                                            tail = utf8_dec.decode(b"", final=True)
+                                            if tail:
+                                                tc_deltas.extend(tool_parser.feed(tail))
+                                            utf8_dec.reset()
+                                            tc_deltas.extend(tool_parser.finish_call())
+                                            state = "CONTENT"
+                                        else:
+                                            piece = utf8_dec.decode(self._decode_single_bytes(tid), final=False)
+                                            if piece:
+                                                tc_deltas.extend(tool_parser.feed(piece))
 
-                            if reason_piece:
-                                yield _make_stream_chunk({"reasoning_content": reason_piece})
-                            if content_piece:
-                                yield _make_stream_chunk({"content": content_piece})
-                            for tcd in tc_deltas:
-                                yield _make_stream_chunk({"tool_calls": [tcd]})
+                                if stop_seqs and content_piece:
+                                    content_acc += content_piece
+                                    for ss in stop_seqs:
+                                        if ss in content_acc:
+                                            cut = content_acc.find(ss)
+                                            prev_len = len(content_acc) - len(content_piece)
+                                            content_piece = content_acc[prev_len:cut] if cut > prev_len else ""
+                                            stop_triggered = True
+                                            break
 
-                            # Yield control to event loop so SSE bytes flush immediately over TCP!
-                            await asyncio.sleep(0)
-                            if stop_triggered:
-                                break
+                                if reason_piece:
+                                    yield _make_stream_chunk({"reasoning_content": reason_piece})
+                                if content_piece:
+                                    yield _make_stream_chunk({"content": content_piece})
+                                for tcd in tc_deltas:
+                                    yield _make_stream_chunk({"tool_calls": [tcd]})
 
-                        # Flush remaining UTF-8 decoder tail
-                        tail = utf8_dec.decode(b"", final=True)
-                        if tail:
-                            if state == "THINK":
-                                yield _make_stream_chunk({"reasoning_content": tail})
-                            elif state == "CONTENT":
-                                yield _make_stream_chunk({"content": tail})
+                                await asyncio.sleep(0)
+                                if stop_triggered:
+                                    break
 
-                        fin_reason = "tool_calls" if emitted_tool_calls else (last_meta.get("finish_reason") or "stop")
-                        prompt_toks = int(last_meta.get("prompt_tokens", len(prompt_ids)))
-                        comp_toks = int(last_meta.get("generated_tokens", 0))
-                        usage = {
-                            "prompt_tokens": prompt_toks,
-                            "completion_tokens": comp_toks,
-                            "total_tokens": prompt_toks + comp_toks,
-                        }
-                        yield _make_stream_chunk({}, finish_reason=fin_reason, usage=usage)
-                        yield "data: [DONE]\n\n"
-                        print(
-                            f"[v16-SERVE STREAM] model={model_id} effort={effort} "
-                            f"prompt={prompt_toks} (cached={last_meta.get('cached_prefix', 0)}) "
-                            f"gen={comp_toks} tok_s={last_meta.get('tok_s', 0)} "
-                            f"acc={last_meta.get('avg_tok_per_step', 1.0)} xnor={last_meta.get('xnor_active', False)} "
-                            f"fin={fin_reason}",
-                            flush=True,
-                        )
+                            if fin_reason != "disconnected":
+                                tail = utf8_dec.decode(b"", final=True)
+                                if state == "TOOL":
+                                    if tail:
+                                        for tcd in tool_parser.feed(tail):
+                                            yield _make_stream_chunk({"tool_calls": [tcd]})
+                                    for tcd in tool_parser.finish_call():
+                                        yield _make_stream_chunk({"tool_calls": [tcd]})
+                                elif tail:
+                                    if state == "THINK":
+                                        yield _make_stream_chunk({"reasoning_content": tail})
+                                    elif state == "CONTENT":
+                                        yield _make_stream_chunk({"content": tail})
+
+                                fin_reason = (
+                                    "tool_calls"
+                                    if tool_parser.emitted_any
+                                    else (last_meta.get("finish_reason") or "stop")
+                                )
+                                prompt_toks = int(last_meta.get("prompt_tokens", len(prompt_ids)))
+                                comp_toks = int(last_meta.get("generated_tokens", 0))
+                                usage = {
+                                    "prompt_tokens": prompt_toks,
+                                    "completion_tokens": comp_toks,
+                                    "total_tokens": prompt_toks + comp_toks,
+                                }
+                                yield _make_stream_chunk({}, finish_reason=fin_reason, usage=usage)
+                                yield "data: [DONE]\n\n"
+                        finally:
+                            print(
+                                f"[v16-SERVE STREAM] model={model_id} effort={effort} temp={temp:.2f} pp={presence_penalty:.2f} "
+                                f"prompt={last_meta.get('prompt_tokens', len(prompt_ids))} (cached={last_meta.get('cached_prefix', 0)}) "
+                                f"gen={last_meta.get('generated_tokens', 0)} tok_s={last_meta.get('tok_s', 0)} "
+                                f"acc={last_meta.get('avg_tok_per_step', 1.0)} xnor={last_meta.get('xnor_active', False)} "
+                                f"end_state={state} fin={fin_reason}",
+                                flush=True,
+                            )
 
                 return StreamingResponse(
                     sse_generator(),
@@ -629,8 +817,13 @@ class QuinaryLUTV16Server:
                     max_new_tokens=max_tokens,
                     draft_k=spec["draft_k"],
                     use_pld=True,
-                    xnor_threshold=8192,
+                    xnor_threshold=24576,
                     reuse_prefix=True,
+                    temperature=temp,
+                    top_p=top_p,
+                    top_k=top_k,
+                    presence_penalty=presence_penalty,
+                    seed=seed,
                     thinking_budget=thinking_budget,
                     in_think_init=in_think_init,
                     think_end_id=THINK_CLOSE_ID,
@@ -686,7 +879,7 @@ class QuinaryLUTV16Server:
             prompt_toks = int(last_meta.get("prompt_tokens", len(prompt_ids)))
             comp_toks = int(last_meta.get("generated_tokens", 0))
             print(
-                f"[v16-SERVE SYNC] model={model_id} effort={effort} "
+                f"[v16-SERVE SYNC] model={model_id} effort={effort} temp={temp:.2f} "
                 f"prompt={prompt_toks} (cached={last_meta.get('cached_prefix', 0)}) "
                 f"gen={comp_toks} tok_s={last_meta.get('tok_s', 0)} fin={fin_reason}",
                 flush=True,

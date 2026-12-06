@@ -6,8 +6,10 @@ import json
 import unittest
 
 from quinarylut.serve.modal_l4_openai import (
+    Qwen4StreamingToolParser,
     normalize_openai_messages,
     parse_qwen4_tool_xml,
+    resolve_sampling_params,
     resolve_thinking_mode,
 )
 
@@ -77,6 +79,52 @@ class TestOpenAIServeHelpers(unittest.TestCase):
         self.assertEqual(norm[2]["content"], "")
         self.assertEqual(len(norm[2]["tool_calls"]), 1)
         self.assertEqual(norm[3]["tool_call_id"], "call_1")
+
+    def test_streaming_tool_parser_incremental_chunks(self) -> None:
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "write",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "filePath": {"type": "string"},
+                            "content": {"type": "string"},
+                            "lineCount": {"type": "integer"},
+                        },
+                    },
+                },
+            }
+        ]
+        xml = (
+            "\n<function=write>\n"
+            "<parameter=filePath>\ngame.html\n</parameter>\n"
+            "<parameter=content>\n<h1>Привет \"мир\"!</h1>\n<script>const x = 1;</script>\n</parameter>\n"
+            "<parameter=lineCount>\n42\n</parameter>\n"
+            "</function>\n"
+        )
+        parser = Qwen4StreamingToolParser(tools=tools)
+        parser.start_call()
+        deltas = []
+        # Feed 3 chars at a time to stress every tag boundary!
+        for i in range(0, len(xml), 3):
+            deltas.extend(parser.feed(xml[i : i + 3]))
+        # Must emit multiple streaming chunks BEFORE finish_call()!
+        self.assertGreater(len(deltas), 5)
+        deltas.extend(parser.finish_call())
+        self.assertEqual(deltas[0]["function"]["name"], "write")
+        joined_args = "".join(d["function"]["arguments"] for d in deltas)
+        parsed = json.loads(joined_args)
+        self.assertEqual(parsed["filePath"], "game.html")
+        self.assertEqual(parsed["content"], '<h1>Привет "мир"!</h1>\n<script>const x = 1;</script>')
+        self.assertEqual(parsed["lineCount"], 42)
+
+    def test_sampling_defaults(self) -> None:
+        self.assertEqual(resolve_sampling_params({}, "high"), (0.6, 0.95, 20, 0.25))
+        self.assertEqual(resolve_sampling_params({"temperature": 0.0}, "high"), (0.35, 0.95, 20, 0.25))
+        self.assertEqual(resolve_sampling_params({"temperature": 0.0}, "off"), (0.0, 0.95, 20, 0.0))
+        self.assertEqual(resolve_sampling_params({"greedy": True}, "high"), (0.0, 1.0, 1, 0.0))
 
 
 if __name__ == "__main__":
